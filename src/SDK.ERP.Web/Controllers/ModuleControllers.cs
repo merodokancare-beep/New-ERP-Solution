@@ -5602,6 +5602,232 @@ public class ProcurementController : Controller
         return RedirectToAction(nameof(Index));
     }
 
+    [HttpGet]
+    public async Task<IActionResult> Edit(long id)
+    {
+        ViewData["ActiveMenu"] = "Procurement";
+        await EnsurePurchaseOrderColumnsAsync();
+
+        var po = await _db.PurchaseOrders
+            .Include(p => p.Vendor)
+            .Include(p => p.Project)
+            .Include(p => p.Items)
+            .FirstOrDefaultAsync(p => p.Id == id);
+
+        if (po == null)
+        {
+            TempData["ErrorMessage"] = "Purchase Order not found.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var company = await _companyContext.GetCurrentCompanyAsync();
+        ViewBag.Company = company;
+        try { ViewBag.Vendors = await _db.Vendors.AsNoTracking().OrderBy(v => v.VendorName).ToListAsync(); }
+        catch { ViewBag.Vendors = new List<Vendor>(); }
+
+        ViewBag.ExpenseTypes = await _db.ExpenseTypes.AsNoTracking().ToListAsync();
+
+        List<Project> projects;
+        try
+        {
+            projects = await _db.Projects
+                .Include(p => p.Client)
+                .Include(p => p.PurchaseOrders)
+                .AsNoTracking()
+                .OrderBy(p => p.ProjectName)
+                .ToListAsync();
+        }
+        catch
+        {
+            projects = new List<Project>();
+        }
+        ViewBag.Projects = projects;
+
+        return View(po);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Edit(
+        long id,
+        string? poType,
+        string? poNumber,
+        DateTime? poDate,
+        long? vendorId,
+        long? projectId,
+        string? shipTo,
+        string? remarks,
+        string? termsConditions,
+        decimal? taxableAmount,
+        decimal? gstAmount,
+        decimal? netBillingAmount,
+        decimal? igstAmount,
+        decimal? cgstAmount,
+        decimal? sgstAmount,
+        decimal? totalBillingAmount,
+        IFormCollection form)
+    {
+        await EnsurePurchaseOrderColumnsAsync();
+        var po = await _db.PurchaseOrders
+            .Include(p => p.Items)
+            .FirstOrDefaultAsync(p => p.Id == id);
+
+        if (po == null)
+        {
+            TempData["ErrorMessage"] = "Purchase Order not found.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        if (po.ApprovalStatus == "PAID")
+        {
+            TempData["ErrorMessage"] = "Paid Purchase Orders cannot be modified.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var company = await _companyContext.GetCurrentCompanyAsync();
+
+        if (!vendorId.HasValue || vendorId.Value == 0)
+        {
+            TempData["ErrorMessage"] = "Please select a valid Vendor from the Master Directory.";
+            return RedirectToAction(nameof(Edit), new { id });
+        }
+
+        var vendor = await _db.Vendors.FindAsync(vendorId.Value);
+        if (vendor == null)
+        {
+            TempData["ErrorMessage"] = "Selected Vendor does not exist in the Master Directory.";
+            return RedirectToAction(nameof(Edit), new { id });
+        }
+
+        var itemNames = form["itemName[]"].Count > 0 ? form["itemName[]"].ToList() : form["itemName"].ToList();
+        var itemHsns = form["itemHsn[]"].Count > 0 ? form["itemHsn[]"].ToList() : form["itemHsn"].ToList();
+        var itemGsts = form["itemGst[]"].Count > 0 ? form["itemGst[]"].ToList() : form["itemGst"].ToList();
+        var itemIgsts = form["itemIgst[]"].Count > 0 ? form["itemIgst[]"].ToList() : form["itemIgst"].ToList();
+        var itemCgsts = form["itemCgst[]"].Count > 0 ? form["itemCgst[]"].ToList() : form["itemCgst"].ToList();
+        var itemSgsts = form["itemSgst[]"].Count > 0 ? form["itemSgst[]"].ToList() : form["itemSgst"].ToList();
+        var itemQtys = form["itemQty[]"].Count > 0 ? form["itemQty[]"].ToList() : form["itemQty"].ToList();
+        var itemRates = form["itemRate[]"].Count > 0 ? form["itemRate[]"].ToList() : form["itemRate"].ToList();
+
+        var poItems = new List<PurchaseOrderItem>();
+        decimal calculatedTaxable = 0;
+        decimal calculatedIgst = 0;
+        decimal calculatedCgst = 0;
+        decimal calculatedSgst = 0;
+
+        for (int i = 0; i < itemNames.Count; i++)
+        {
+            var name = itemNames[i]?.Trim();
+            if (string.IsNullOrWhiteSpace(name)) continue;
+
+            decimal qty = 1;
+            if (i < itemQtys.Count && decimal.TryParse(itemQtys[i], out var pQty) && pQty > 0)
+                qty = pQty;
+
+            decimal rate = 0;
+            if (i < itemRates.Count && decimal.TryParse(itemRates[i], out var pRate) && pRate >= 0)
+                rate = pRate;
+
+            var hsn = (i < itemHsns.Count && !string.IsNullOrWhiteSpace(itemHsns[i])) ? itemHsns[i]!.Trim() : "998313";
+            decimal gst = 0, igst = 0, cgst = 0, sgst = 0;
+            if (i < itemGsts.Count && decimal.TryParse(itemGsts[i], out var pGst)) gst = pGst;
+            if (i < itemIgsts.Count && decimal.TryParse(itemIgsts[i], out var pIgst)) igst = pIgst;
+            if (i < itemCgsts.Count && decimal.TryParse(itemCgsts[i], out var pCgst)) cgst = pCgst;
+            if (i < itemSgsts.Count && decimal.TryParse(itemSgsts[i], out var pSgst)) sgst = pSgst;
+
+            if (igst == 0 && cgst == 0 && sgst == 0 && gst > 0)
+            {
+                var vendorState = (!string.IsNullOrWhiteSpace(vendor?.Gstin) && vendor.Gstin.Length >= 2) ? vendor.Gstin.Substring(0, 2) : "";
+                var isInterState = !string.IsNullOrEmpty(vendorState) && !string.IsNullOrEmpty(company.StateCode) && vendorState != company.StateCode;
+                if (isInterState)
+                {
+                    igst = gst;
+                }
+                else
+                {
+                    cgst = Math.Round(gst / 2m, 2);
+                    sgst = Math.Round(gst / 2m, 2);
+                }
+            }
+
+            var lineTaxable = Math.Round(qty * rate, 2);
+            var lineIgst = Math.Round(lineTaxable * (igst / 100m), 2);
+            var lineCgst = Math.Round(lineTaxable * (cgst / 100m), 2);
+            var lineSgst = Math.Round(lineTaxable * (sgst / 100m), 2);
+            var lineTotal = lineTaxable + lineIgst + lineCgst + lineSgst;
+
+            calculatedTaxable += lineTaxable;
+            calculatedIgst += lineIgst;
+            calculatedCgst += lineCgst;
+            calculatedSgst += lineSgst;
+
+            poItems.Add(new PurchaseOrderItem
+            {
+                PoId = po.Id,
+                PurchaseOrderId = po.Id,
+                ItemDescription = name,
+                HsnSacCode = hsn,
+                OrderedQty = qty,
+                UnitRate = rate,
+                GstRate = gst,
+                IgstRate = igst,
+                CgstRate = cgst,
+                SgstRate = sgst,
+                TaxAmount = lineIgst + lineCgst + lineSgst,
+                LineTotal = lineTotal
+            });
+        }
+
+        decimal finalTaxable = calculatedTaxable > 0 ? calculatedTaxable : (netBillingAmount ?? taxableAmount ?? 0);
+        decimal finalIgst = calculatedIgst > 0 ? calculatedIgst : (igstAmount ?? 0);
+        decimal finalCgst = calculatedCgst > 0 ? calculatedCgst : (cgstAmount ?? 0);
+        decimal finalSgst = calculatedSgst > 0 ? calculatedSgst : (sgstAmount ?? 0);
+        decimal totalGst = finalIgst + finalCgst + finalSgst > 0 ? (finalIgst + finalCgst + finalSgst) : (gstAmount ?? 0);
+        decimal total = finalTaxable + totalGst;
+
+        if (totalBillingAmount.HasValue && totalBillingAmount.Value > 0 && Math.Abs(totalBillingAmount.Value - total) > 0.5m)
+        {
+            total = totalBillingAmount.Value;
+        }
+
+        var expenseHead = string.IsNullOrWhiteSpace(form["expenseHead"])
+            ? ((projectId.HasValue && projectId.Value > 0) ? "Project (Ledger - Project Ledger)" : "Office Asset (Ledger - Computer & Accessories (Asset))")
+            : form["expenseHead"].ToString().Trim();
+
+        // Update PO details
+        if (!string.IsNullOrWhiteSpace(poType)) po.PoType = poType;
+        if (!string.IsNullOrWhiteSpace(poNumber)) po.PoNumber = poNumber;
+        if (poDate.HasValue) po.PoDate = poDate.Value;
+        po.VendorId = vendorId.Value;
+        po.ProjectId = projectId.HasValue && projectId.Value > 0 ? projectId : null;
+        po.ShipTo = shipTo;
+        po.Remarks = remarks;
+        po.TermsConditions = termsConditions;
+        po.TaxableAmount = finalTaxable;
+        po.GstAmount = totalGst;
+        po.IgstAmount = finalIgst;
+        po.CgstAmount = finalCgst;
+        po.SgstAmount = finalSgst;
+        po.TotalPoValue = total;
+        po.ExpenseHead = expenseHead;
+
+        // Replace existing PO items
+        if (po.Items != null && po.Items.Any())
+        {
+            _db.PurchaseOrderItems.RemoveRange(po.Items);
+        }
+        if (poItems.Any())
+        {
+            await _db.PurchaseOrderItems.AddRangeAsync(poItems);
+        }
+
+        await _db.SaveChangesAsync();
+
+        await LogPoActivityAsync(po.Id, "PO_UPDATED", "Purchase Order Updated", $"PO #{po.PoNumber} details updated. Revised Total: ₹ {total:N2}.", total, remarks: remarks);
+
+        TempData["SuccessMessage"] = $"Purchase Order <strong>{po.PoNumber}</strong> updated successfully!";
+        return RedirectToAction(nameof(Index));
+    }
+
     private static bool CanUserApprovePo(User? user, PurchaseOrder po)
     {
         if (user == null) return false;

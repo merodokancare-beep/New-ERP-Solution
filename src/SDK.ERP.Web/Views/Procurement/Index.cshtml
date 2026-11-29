@@ -572,7 +572,7 @@
                                 <li>
                                     @if (normalizedStatus != "PAID" && canEditPo)
                                     {
-                                        <a class="dropdown-item py-2" asp-action="PrintPo" asp-route-id="@po.Id">
+                                        <a class="dropdown-item py-2" asp-action="Edit" asp-route-id="@po.Id">
                                             <i class="fa-solid fa-pen text-info me-2"></i> Edit
                                         </a>
                                     }
