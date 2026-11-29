@@ -3282,6 +3282,25 @@ public class SalesController : Controller
         try
         {
             await _db.Database.ExecuteSqlRawAsync(@"
+                IF OBJECT_ID('[master].[vendors]') IS NOT NULL
+                BEGIN
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'Address')
+                        ALTER TABLE [master].[vendors] ADD [Address] NVARCHAR(500) NULL;
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'StateCode')
+                        ALTER TABLE [master].[vendors] ADD [StateCode] NVARCHAR(10) NULL;
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'StateName')
+                        ALTER TABLE [master].[vendors] ADD [StateName] NVARCHAR(100) NULL;
+                END
+                IF OBJECT_ID('[dbo].[vendors]') IS NOT NULL
+                BEGIN
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'Address')
+                        ALTER TABLE [dbo].[vendors] ADD [Address] NVARCHAR(500) NULL;
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'StateCode')
+                        ALTER TABLE [dbo].[vendors] ADD [StateCode] NVARCHAR(10) NULL;
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'StateName')
+                        ALTER TABLE [dbo].[vendors] ADD [StateName] NVARCHAR(100) NULL;
+                END
+
                 IF OBJECT_ID('[PurchaseOrders]') IS NOT NULL OR OBJECT_ID('[dbo].[PurchaseOrders]') IS NOT NULL
                 BEGIN
                     IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[PurchaseOrders]') OR object_id = OBJECT_ID('[dbo].[PurchaseOrders]')) AND name = 'PoType')
@@ -5098,10 +5117,25 @@ public class ProcurementController : Controller
     {
         ViewData["ActiveMenu"] = "Procurement";
         await EnsurePurchaseOrderColumnsAsync();
-        ViewBag.Vendors = await _db.Vendors.AsNoTracking().ToListAsync();
-        ViewBag.Projects = await _db.Projects.AsNoTracking().ToListAsync();
-        ViewBag.ExpenseTypes = await _db.ExpenseTypes.AsNoTracking().ToListAsync();
-        ViewBag.BankAccounts = await _db.BankAccounts.Where(b => b.IsActive).OrderBy(b => b.BankName).AsNoTracking().ToListAsync();
+        try
+        {
+            ViewBag.Vendors = await _db.Vendors.AsNoTracking().ToListAsync();
+        }
+        catch
+        {
+            await EnsurePurchaseOrderColumnsAsync();
+            try { ViewBag.Vendors = await _db.Vendors.AsNoTracking().ToListAsync(); }
+            catch { ViewBag.Vendors = new List<Vendor>(); }
+        }
+
+        try { ViewBag.Projects = await _db.Projects.AsNoTracking().ToListAsync(); }
+        catch { ViewBag.Projects = new List<Project>(); }
+
+        try { ViewBag.ExpenseTypes = await _db.ExpenseTypes.AsNoTracking().ToListAsync(); }
+        catch { ViewBag.ExpenseTypes = new List<ExpenseType>(); }
+
+        try { ViewBag.BankAccounts = await _db.BankAccounts.Where(b => b.IsActive).OrderBy(b => b.BankName).AsNoTracking().ToListAsync(); }
+        catch { ViewBag.BankAccounts = new List<BankAccount>(); }
 
         try
         {
@@ -6178,6 +6212,25 @@ public class ProcurementController : Controller
         try
         {
             await _db.Database.ExecuteSqlRawAsync(@"
+                IF OBJECT_ID('[master].[vendors]') IS NOT NULL
+                BEGIN
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'Address')
+                        ALTER TABLE [master].[vendors] ADD [Address] NVARCHAR(500) NULL;
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'StateCode')
+                        ALTER TABLE [master].[vendors] ADD [StateCode] NVARCHAR(10) NULL;
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'StateName')
+                        ALTER TABLE [master].[vendors] ADD [StateName] NVARCHAR(100) NULL;
+                END
+                IF OBJECT_ID('[dbo].[vendors]') IS NOT NULL
+                BEGIN
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'Address')
+                        ALTER TABLE [dbo].[vendors] ADD [Address] NVARCHAR(500) NULL;
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'StateCode')
+                        ALTER TABLE [dbo].[vendors] ADD [StateCode] NVARCHAR(10) NULL;
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'StateName')
+                        ALTER TABLE [dbo].[vendors] ADD [StateName] NVARCHAR(100) NULL;
+                END
+
                 IF OBJECT_ID('[PurchaseOrders]') IS NOT NULL OR OBJECT_ID('[dbo].[PurchaseOrders]') IS NOT NULL
                 BEGIN
                     IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[PurchaseOrders]') OR object_id = OBJECT_ID('[dbo].[PurchaseOrders]')) AND name = 'PoType')

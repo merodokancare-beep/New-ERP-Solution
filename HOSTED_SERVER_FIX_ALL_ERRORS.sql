@@ -108,6 +108,11 @@ GO
 -- 3.2 Vendors
 IF OBJECT_ID(N'[master].[vendors]', N'U') IS NOT NULL
 BEGIN
+    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID(N'[master].[vendors]') AND name = 'Address')
+    BEGIN
+        ALTER TABLE [master].[vendors] ADD [Address] NVARCHAR(500) NULL;
+        PRINT '  + Added [master].[vendors].[Address]';
+    END
     IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID(N'[master].[vendors]') AND name = 'StateCode')
     BEGIN
         ALTER TABLE [master].[vendors] ADD [StateCode] NVARCHAR(10) NULL;

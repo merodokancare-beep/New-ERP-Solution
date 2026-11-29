@@ -113,9 +113,14 @@ using (var scope = app.Services.CreateScope())
             catch (Exception ex) { app.Logger.LogWarning("Schema patch note: {Msg}", ex.Message); }
         }
 
-        // 1. Critical Vendor & Client columns (Fixes Invalid column name 'StateCode'/'StateName')
+        // 1. Critical Vendor & Client columns (Fixes Invalid column name 'Address'/'StateCode'/'StateName')
+        await RunPatchAsync("IF OBJECT_ID('[master].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'Address') ALTER TABLE [master].[vendors] ADD [Address] NVARCHAR(500) NULL;");
+        await RunPatchAsync("IF OBJECT_ID('[dbo].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'Address') ALTER TABLE [dbo].[vendors] ADD [Address] NVARCHAR(500) NULL;");
+        await RunPatchAsync("IF OBJECT_ID('[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[vendors]') AND name = 'Address') ALTER TABLE [vendors] ADD [Address] NVARCHAR(500) NULL;");
         await RunPatchAsync("IF OBJECT_ID('[master].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'StateCode') ALTER TABLE [master].[vendors] ADD [StateCode] NVARCHAR(10) NULL;");
         await RunPatchAsync("IF OBJECT_ID('[master].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'StateName') ALTER TABLE [master].[vendors] ADD [StateName] NVARCHAR(100) NULL;");
+        await RunPatchAsync("IF OBJECT_ID('[dbo].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'StateCode') ALTER TABLE [dbo].[vendors] ADD [StateCode] NVARCHAR(10) NULL;");
+        await RunPatchAsync("IF OBJECT_ID('[dbo].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'StateName') ALTER TABLE [dbo].[vendors] ADD [StateName] NVARCHAR(100) NULL;");
         await RunPatchAsync("IF OBJECT_ID('[master].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'VendorCategory') ALTER TABLE [master].[vendors] ADD [VendorCategory] NVARCHAR(50) NULL DEFAULT 'GENERAL';");
         await RunPatchAsync("IF OBJECT_ID('[master].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'MsmeType') ALTER TABLE [master].[vendors] ADD [MsmeType] NVARCHAR(50) NULL;");
         await RunPatchAsync("IF OBJECT_ID('[master].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'BankName') ALTER TABLE [master].[vendors] ADD [BankName] NVARCHAR(150) NULL;");
