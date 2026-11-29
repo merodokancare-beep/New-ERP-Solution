@@ -44,11 +44,15 @@ public class PrivilegeService : IPrivilegeService
         }
 
         // Check explicit user privileges in database
-        var hasUserPrivilege = await _db.UserPrivileges
-            .AsNoTracking()
-            .AnyAsync(p => p.UserId == userId && p.PrivilegeCode == privilegeCode && p.IsGranted);
+        try
+        {
+            var hasUserPrivilege = await _db.UserPrivileges
+                .AsNoTracking()
+                .AnyAsync(p => p.UserId == userId && p.PrivilegeCode == privilegeCode && p.IsGranted);
 
-        if (hasUserPrivilege) return true;
+            if (hasUserPrivilege) return true;
+        }
+        catch { }
 
         // Fallback default role heuristics for initial setup
         return IsDefaultGrantedForRole(roleName, privilegeCode);
@@ -94,17 +98,21 @@ public class PrivilegeService : IPrivilegeService
         }
 
         // Fetch explicitly saved user privileges
-        var explicitPrivs = await _db.UserPrivileges
-            .Where(p => p.UserId == userId && p.IsGranted)
-            .Select(p => p.PrivilegeCode)
-            .AsNoTracking()
-            .ToListAsync();
-
-        if (explicitPrivs.Any())
+        try
         {
-            foreach (var p in explicitPrivs) set.Add(p);
-            return set;
+            var explicitPrivs = await _db.UserPrivileges
+                .Where(p => p.UserId == userId && p.IsGranted)
+                .Select(p => p.PrivilegeCode)
+                .AsNoTracking()
+                .ToListAsync();
+
+            if (explicitPrivs.Any())
+            {
+                foreach (var p in explicitPrivs) set.Add(p);
+                return set;
+            }
         }
+        catch { }
 
         // Otherwise seed from default role baseline
         foreach (var group in ErpPrivilegeCatalog.AllGroups)

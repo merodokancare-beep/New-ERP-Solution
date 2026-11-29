@@ -106,6 +106,14 @@ public class HomeController : Controller
     [AllowAnonymous]
     public IActionResult Error()
     {
+        var exceptionHandlerPathFeature = HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerPathFeature>();
+        if (exceptionHandlerPathFeature?.Error != null)
+        {
+            _logger.LogError(exceptionHandlerPathFeature.Error, "Live unhandled exception on path {Path}: {Message}", exceptionHandlerPathFeature.Path, exceptionHandlerPathFeature.Error.Message);
+            ViewBag.ErrorMessage = exceptionHandlerPathFeature.Error.Message;
+            ViewBag.ErrorPath = exceptionHandlerPathFeature.Path;
+        }
+
         return View(new ErrorViewModel { RequestId = Activity.Current?.Id ?? HttpContext.TraceIdentifier });
     }
 }

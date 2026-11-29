@@ -310,6 +310,52 @@ using (var scope = app.Services.CreateScope())
             CREATE INDEX [IX_UserPrivileges_UserId_PrivilegeCode] ON [dbo].[UserPrivileges] ([UserId], [PrivilegeCode]);
         END");
 
+        // 8. Ensure CustomerReceipts columns exist for Project Advances & Receipt Attachments
+        await RunPatchAsync(@"IF OBJECT_ID('[CustomerReceipts]') IS NOT NULL OR OBJECT_ID('[dbo].[CustomerReceipts]') IS NOT NULL
+        BEGIN
+            IF EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'ClientId' AND is_nullable = 0)
+                ALTER TABLE [CustomerReceipts] ALTER COLUMN [ClientId] BIGINT NULL;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'ProjectId')
+                ALTER TABLE [CustomerReceipts] ADD [ProjectId] BIGINT NULL;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'InvoiceId')
+                ALTER TABLE [CustomerReceipts] ADD [InvoiceId] BIGINT NULL;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'IsAdvance')
+                ALTER TABLE [CustomerReceipts] ADD [IsAdvance] BIT NOT NULL DEFAULT 0;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'TdsAmount')
+                ALTER TABLE [CustomerReceipts] ADD [TdsAmount] DECIMAL(18,2) NOT NULL DEFAULT 0;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'GstTdsAmount')
+                ALTER TABLE [CustomerReceipts] ADD [GstTdsAmount] DECIMAL(18,2) NOT NULL DEFAULT 0;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'SecurityDepositAmount')
+                ALTER TABLE [CustomerReceipts] ADD [SecurityDepositAmount] DECIMAL(18,2) NOT NULL DEFAULT 0;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'OtherDeductionAmount')
+                ALTER TABLE [CustomerReceipts] ADD [OtherDeductionAmount] DECIMAL(18,2) NOT NULL DEFAULT 0;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'NetAmountReceived')
+                ALTER TABLE [CustomerReceipts] ADD [NetAmountReceived] DECIMAL(18,2) NOT NULL DEFAULT 0;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'TotalAmountReceived')
+                ALTER TABLE [CustomerReceipts] ADD [TotalAmountReceived] DECIMAL(18,2) NOT NULL DEFAULT 0;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'ExpenseHead')
+                ALTER TABLE [CustomerReceipts] ADD [ExpenseHead] NVARCHAR(200) NULL;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'Remarks')
+                ALTER TABLE [CustomerReceipts] ADD [Remarks] NVARCHAR(MAX) NULL;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[CustomerReceipts]') OR object_id = OBJECT_ID('[dbo].[CustomerReceipts]')) AND name = 'ReceiptDocId')
+                ALTER TABLE [CustomerReceipts] ADD [ReceiptDocId] BIGINT NULL;
+        END");
+
+        // 9. Ensure DirectExpenses mode and instrument columns exist
+        await RunPatchAsync(@"IF OBJECT_ID('[DirectExpenses]') IS NOT NULL OR OBJECT_ID('[dbo].[DirectExpenses]') IS NOT NULL
+        BEGIN
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[DirectExpenses]') OR object_id = OBJECT_ID('[dbo].[DirectExpenses]')) AND name = 'PaymentMode')
+                ALTER TABLE [DirectExpenses] ADD [PaymentMode] NVARCHAR(100) NOT NULL DEFAULT 'NetBanking';
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[DirectExpenses]') OR object_id = OBJECT_ID('[dbo].[DirectExpenses]')) AND name = 'BankAccountId')
+                ALTER TABLE [DirectExpenses] ADD [BankAccountId] BIGINT NULL;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[DirectExpenses]') OR object_id = OBJECT_ID('[dbo].[DirectExpenses]')) AND name = 'BankName')
+                ALTER TABLE [DirectExpenses] ADD [BankName] NVARCHAR(150) NULL;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[DirectExpenses]') OR object_id = OBJECT_ID('[dbo].[DirectExpenses]')) AND name = 'TransactionReference')
+                ALTER TABLE [DirectExpenses] ADD [TransactionReference] NVARCHAR(150) NULL;
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[DirectExpenses]') OR object_id = OBJECT_ID('[dbo].[DirectExpenses]')) AND name = 'ChequeDate')
+                ALTER TABLE [DirectExpenses] ADD [ChequeDate] DATETIME2 NULL;
+        END");
+
         // Ensure PAN, GSTIN, Company & User columns accommodate flexible inputs
         try
         {

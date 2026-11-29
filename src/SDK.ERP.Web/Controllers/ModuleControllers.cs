@@ -1978,13 +1978,15 @@ public class ProjectsController : Controller
                     TotalReceived = g.Sum(x => x.TotalAmountReceived > 0 ? x.TotalAmountReceived : x.AmountReceived),
                     AdvanceReceived = g.Where(x => x.IsAdvance).Sum(x => x.TotalAmountReceived > 0 ? x.TotalAmountReceived : x.AmountReceived)
                 })
-                .ToDictionaryAsync(x => x.ProjectId, x => new { x.TotalReceived, x.AdvanceReceived });
+                .ToListAsync();
 
-            ViewBag.ProjectFinancials = receipts;
+            ViewBag.ProjectReceived = receipts.ToDictionary(x => x.ProjectId, x => x.TotalReceived);
+            ViewBag.ProjectAdvance = receipts.ToDictionary(x => x.ProjectId, x => x.AdvanceReceived);
         }
         catch
         {
-            ViewBag.ProjectFinancials = new Dictionary<long, dynamic>();
+            ViewBag.ProjectReceived = new Dictionary<long, decimal>();
+            ViewBag.ProjectAdvance = new Dictionary<long, decimal>();
         }
 
         try
@@ -2180,6 +2182,12 @@ public class ProjectsController : Controller
             ViewBag.Milestones = new List<ProjectMilestone>();
             ViewBag.Documents = new List<DocumentAttachment>();
             ViewBag.Users = new List<User>();
+        }
+
+        if (project == null)
+        {
+            TempData["ErrorMessage"] = "Project record not found or no projects are registered in the system.";
+            return RedirectToAction(nameof(Index));
         }
 
         return View(project);
