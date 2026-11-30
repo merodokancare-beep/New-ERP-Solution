@@ -156,6 +156,21 @@ public class ExpensesController : Controller
             ModelState.AddModelError("Purpose", "Purpose is required.");
         }
 
+        var isCash = string.Equals(model.PaymentMode?.Trim(), "Cash", StringComparison.OrdinalIgnoreCase);
+        if (isCash)
+        {
+            var cashInflow = await _db.CashWithdrawals.SumAsync(w => w.Amount);
+            var cashUtilised = await _db.CashUtilisations
+                .Where(u => u.Status != "DRAFT")
+                .SumAsync(u => u.Amount);
+            var availableCashInHand = Math.Max(0, cashInflow - cashUtilised);
+
+            if (model.Amount > availableCashInHand)
+            {
+                ModelState.AddModelError("Amount", $"Cannot process cash payment of ₹{model.Amount:N2}. Current available Petty Cash balance is only ₹{availableCashInHand:N2}. Cash payment cannot exceed available balance. Please replenish Petty Cash float or select a bank transfer mode.");
+            }
+        }
+
         if (!ModelState.IsValid)
         {
             await PopulateDropdownsAsync();
@@ -167,26 +182,113 @@ public class ExpensesController : Controller
 
         model.CompanyId = company.Id;
         model.Status = "PENDING";
-        model.PaymentMode = string.IsNullOrWhiteSpace(model.PaymentMode) ? "NetBanking" : model.PaymentMode;
+        model.PaymentMode = string.IsNullOrWhiteSpace(model.PaymentMode) ? "NetBanking" : model.PaymentMode.Trim();
         model.CreatedByUserId = user.Id;
         model.CreatedByUserName = string.IsNullOrEmpty(user.FullName) ? user.Username : user.FullName;
         model.CreatedAt = DateTime.UtcNow;
 
-        // Resolve Bank Name if BankAccountId is provided
-        if (model.BankAccountId.HasValue)
+        string? pettyCashVoucherNo = null;
+
+        if (isCash)
+        {
+            model.BankAccountId = null;
+            model.BankName = null;
+            model.ChequeDate = null;
+
+            // Generate serial petty cash voucher number
+            var year = model.PaymentDate.Year;
+            var pcCount = await _db.CashUtilisations.CountAsync(u => u.ExpenseDate.Year == year);
+            pettyCashVoucherNo = $"PCV-{year}-{(pcCount + 1):D4}";
+
+            // Determine Payee
+            string payee = "Direct Payment";
+            if (model.IsVendorApplicable && model.VendorId.HasValue && model.VendorId.Value > 0)
+            {
+                var vendor = await _db.Vendors.FindAsync(model.VendorId.Value);
+                if (vendor != null) payee = vendor.VendorName;
+            }
+            else if (!string.IsNullOrWhiteSpace(model.ExpenseHead))
+            {
+                payee = model.ExpenseHead;
+            }
+
+            var projectName = model.IsPipelineProject && model.ProjectId.HasValue
+                ? await _db.Projects.Where(p => p.Id == model.ProjectId.Value).Select(p => p.ProjectName).FirstOrDefaultAsync()
+                : null;
+
+            var utilisation = new CashUtilisation
+            {
+                CompanyId = company.Id,
+                VoucherNumber = pettyCashVoucherNo,
+                ExpenseDate = model.PaymentDate,
+                Amount = model.Amount,
+                AllocatedAmount = 0,
+                Payee = payee,
+                ExpenseCategory = !string.IsNullOrWhiteSpace(model.ExpenseHead) ? model.ExpenseHead : "Direct Payment",
+                ProjectId = model.IsPipelineProject ? model.ProjectId : null,
+                CostCenter = projectName,
+                Purpose = $"Direct Payment: {model.Purpose}",
+                PaidBy = string.IsNullOrEmpty(user.FullName) ? user.Username : user.FullName,
+                ApprovedBy = "System (Direct Cash Disbursement)",
+                Status = "APPROVED",
+                CreatedAt = DateTime.UtcNow
+            };
+
+            _db.CashUtilisations.Add(utilisation);
+            await _db.SaveChangesAsync();
+
+            // FIFO Auto-Allocation against open Cash Withdrawals
+            var needed = utilisation.Amount;
+            var availableWithdrawals = await _db.CashWithdrawals
+                .Where(w => w.Status != "CLOSED" && (w.Amount - w.UtilisedAmount) > 0)
+                .OrderBy(w => w.WithdrawalDate)
+                .ThenBy(w => w.Id)
+                .ToListAsync();
+
+            foreach (var w in availableWithdrawals)
+            {
+                var capacity = w.Amount - w.UtilisedAmount;
+                var allocAmount = Math.Min(needed, capacity);
+
+                if (allocAmount > 0)
+                {
+                    var alloc = new CashAllocation
+                    {
+                        CompanyId = utilisation.CompanyId,
+                        WithdrawalId = w.Id,
+                        UtilisationId = utilisation.Id,
+                        Amount = allocAmount,
+                        AllocationDate = model.PaymentDate,
+                        AllocatedBy = "System (Direct Cash Disbursement)",
+                        IsManualOverride = false
+                    };
+
+                    _db.CashAllocations.Add(alloc);
+
+                    w.UtilisedAmount += allocAmount;
+                    w.Status = w.UtilisedAmount >= w.Amount ? "FULLY_UTILISED" : "PARTLY_UTILISED";
+
+                    utilisation.AllocatedAmount += allocAmount;
+                    needed -= allocAmount;
+                }
+
+                if (needed <= 0) break;
+            }
+
+            await _db.SaveChangesAsync();
+
+            model.TransactionReference = pettyCashVoucherNo;
+            model.Remarks = string.IsNullOrWhiteSpace(model.Remarks)
+                ? $"Paid via Petty Cash Voucher {pettyCashVoucherNo}"
+                : $"{model.Remarks.Trim()} (Petty Cash: {pettyCashVoucherNo})";
+        }
+        else if (model.BankAccountId.HasValue)
         {
             var bank = await _db.BankAccounts.FindAsync(model.BankAccountId.Value);
             if (bank != null)
             {
                 model.BankName = $"{bank.BankName} - {bank.AccountNumber}";
             }
-        }
-        else if (model.PaymentMode == "Cash")
-        {
-            model.BankAccountId = null;
-            model.BankName = null;
-            model.TransactionReference = null;
-            model.ChequeDate = null;
         }
 
         // Resolve LedgerName if not provided
@@ -211,7 +313,9 @@ public class ExpensesController : Controller
         _db.DirectExpenses.Add(model);
         await _db.SaveChangesAsync();
 
-        TempData["SuccessMessage"] = $"Direct Payment / Expense for ₹{model.Amount:N2} submitted successfully! It is now pending review in the approval cycle.";
+        TempData["SuccessMessage"] = isCash
+            ? $"Direct Payment of ₹{model.Amount:N2} recorded successfully via Cash (Petty Cash Voucher: {pettyCashVoucherNo})! Petty Cash float and balance synchronized."
+            : $"Direct Payment / Expense for ₹{model.Amount:N2} submitted successfully! It is now pending review in the approval cycle.";
         return RedirectToAction(nameof(Index), new { tab = "pending" });
     }
 
@@ -627,6 +731,17 @@ public class ExpensesController : Controller
         {
             ViewBag.BankAccounts = new List<SDK.ERP.Domain.Entities.Banking.BankAccount>();
         }
+
+        // 6. Petty Cash Available Float
+        decimal pettyCashBal = 0;
+        try
+        {
+            var cashInflow = await _db.CashWithdrawals.SumAsync(w => w.Amount);
+            var cashUtilised = await _db.CashUtilisations.Where(u => u.Status != "DRAFT").SumAsync(u => u.Amount);
+            pettyCashBal = Math.Max(0, cashInflow - cashUtilised);
+        }
+        catch { }
+        ViewBag.PettyCashBalance = pettyCashBal;
     }
 
     private async Task EnsureDirectExpensesTableAsync()

@@ -8,6 +8,7 @@
     var ledgers = ViewBag.Ledgers as IEnumerable<string> ?? Enumerable.Empty<string>();
     var projects = ViewBag.Projects as IEnumerable<SDK.ERP.Domain.Entities.Projects.Project> ?? Enumerable.Empty<SDK.ERP.Domain.Entities.Projects.Project>();
     var bankAccounts = ViewBag.BankAccounts as IEnumerable<SDK.ERP.Domain.Entities.Banking.BankAccount> ?? Enumerable.Empty<SDK.ERP.Domain.Entities.Banking.BankAccount>();
+    decimal pettyCashBalance = ViewBag.PettyCashBalance != null ? (decimal)ViewBag.PettyCashBalance : 0m;
 }
 
 <style>
@@ -172,7 +173,7 @@
             </div>
         }
 
-        <form method="post" asp-action="Create" id="directPaymentForm">
+        <form method="post" asp-action="Create" id="directPaymentForm" onsubmit="return validateCashAmount()">
             @Html.AntiForgeryToken()
 
             <!-- ROW 1: Expense Head & Vendor -->
@@ -241,8 +242,11 @@
                     <label class="form-field-label" for="Amount">
                         Amount <span class="text-danger">*</span>
                     </label>
-                    <input type="number" step="0.01" min="0.01" asp-for="Amount" class="form-field-input form-control" id="Amount" placeholder="0.00" required />
+                    <input type="number" step="0.01" min="0.01" asp-for="Amount" class="form-field-input form-control" id="Amount" placeholder="0.00" oninput="validateCashAmount()" required />
                     <span asp-validation-for="Amount" class="text-danger small"></span>
+                    <div id="cashExceedWarning" class="text-danger mt-1 fw-bold d-none" style="font-size: 11.5px;">
+                        <i class="fa-solid fa-triangle-exclamation me-1"></i> Amount exceeds available Petty Cash balance (₹ @pettyCashBalance.ToString("N2")). Cash payment cannot exceed available balance.
+                    </div>
                 </div>
             </div>
 
@@ -309,6 +313,36 @@
                     </label>
                     <input type="text" asp-for="TransactionReference" class="form-field-input form-control" id="TransactionReference" placeholder="Enter UTR / Reference No." />
                     <span asp-validation-for="TransactionReference" class="text-danger small"></span>
+                </div>
+
+                <!-- Cash Dynamic Field: Petty Cash Available Balance Display -->
+                <div class="col-md-8" id="grpPettyCash" style="display: none;">
+                    <label class="form-field-label">
+                        Petty Cash Available Balance
+                    </label>
+                    <div class="p-2 px-3 rounded border @(pettyCashBalance > 0 ? "bg-success-subtle border-success" : "bg-danger-subtle border-danger") d-flex align-items-center justify-content-between" style="min-height: 42px;">
+                        <div>
+                            <span class="text-muted d-inline-block me-2" style="font-size: 11.5px;">Current Cash Float In Hand:</span>
+                            <span class="fw-bold @(pettyCashBalance > 0 ? "text-success" : "text-danger") fs-6">
+                                <i class="fa-solid fa-wallet me-1"></i> ₹ @pettyCashBalance.ToString("N2")
+                            </span>
+                        </div>
+                        @if (pettyCashBalance > 0)
+                        {
+                            <span class="badge bg-success text-white px-2 py-1" style="font-size: 11px;">
+                                <i class="fa-solid fa-circle-check me-1"></i>Active Float
+                            </span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-danger text-white px-2 py-1" style="font-size: 11px;">
+                                <i class="fa-solid fa-triangle-exclamation me-1"></i>Zero Balance
+                            </span>
+                        }
+                    </div>
+                    <div class="form-text text-muted mt-1" style="font-size: 11px;">
+                        <i class="fa-solid fa-info-circle text-primary me-1"></i> Cash payment automatically generates a Petty Cash Voucher &amp; deducts physical cash float.
+                    </div>
                 </div>
             </div>
 
@@ -395,26 +429,65 @@
             vendorCheckbox.addEventListener('change', toggleVendor);
             projectCheckbox.addEventListener('change', toggleProject);
 
-            // Mode of Payment dynamic toggle
+            // Mode of Payment dynamic toggle & Petty Cash Validation
             const paymentModeSelect = document.getElementById('PaymentMode');
             const grpBankAccount = document.getElementById('grpBankAccount');
             const grpReference = document.getElementById('grpReference');
             const grpChequeDateRow = document.getElementById('grpChequeDateRow');
+            const grpPettyCash = document.getElementById('grpPettyCash');
             const bankAccountSelect = document.getElementById('BankAccountId');
             const transactionRefInput = document.getElementById('TransactionReference');
             const chequeDateInput = document.getElementById('ChequeDate');
             const lblReference = document.getElementById('lblTransactionReference');
             const reqReference = document.getElementById('reqReference');
             const reqBankAccount = document.getElementById('reqBankAccount');
+            const amountInput = document.getElementById('Amount');
+            const cashWarning = document.getElementById('cashExceedWarning');
+            const saveBtn = document.querySelector('.btn-action-save');
+
+            const pettyCashFloatBalance = @pettyCashBalance.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+
+            window.validateCashAmount = function () {
+                const mode = (paymentModeSelect.value || '').trim();
+                const isCash = (mode === 'Cash');
+
+                if (isCash) {
+                    const amount = amountInput ? (parseFloat(amountInput.value) || 0) : 0;
+                    if (amount > pettyCashFloatBalance) {
+                        if (cashWarning) {
+                            cashWarning.classList.remove('d-none');
+                            cashWarning.innerHTML = '<i class="fa-solid fa-triangle-exclamation me-1"></i> Payment amount (₹ ' + amount.toLocaleString('en-IN', {minimumFractionDigits: 2}) + ') exceeds available Petty Cash balance (₹ ' + pettyCashFloatBalance.toLocaleString('en-IN', {minimumFractionDigits: 2}) + '). Cash payment cannot be made above available balance. Please replenish Petty Cash or select a bank transfer mode.';
+                        }
+                        if (saveBtn) saveBtn.disabled = true;
+                        return false;
+                    } else if (amount <= 0) {
+                        if (cashWarning) {
+                            cashWarning.classList.remove('d-none');
+                            cashWarning.innerHTML = '<i class="fa-solid fa-triangle-exclamation me-1"></i> Amount must be greater than zero.';
+                        }
+                        if (saveBtn) saveBtn.disabled = true;
+                        return false;
+                    } else {
+                        if (cashWarning) cashWarning.classList.add('d-none');
+                        if (saveBtn) saveBtn.disabled = false;
+                        return true;
+                    }
+                } else {
+                    if (cashWarning) cashWarning.classList.add('d-none');
+                    if (saveBtn) saveBtn.disabled = false;
+                    return true;
+                }
+            };
 
             window.handlePaymentModeChange = function () {
                 const mode = (paymentModeSelect.value || '').trim();
 
                 if (mode === 'Cash') {
-                    // Hide Bank Account & Reference fields
+                    // Hide Bank Account & Reference fields, show Petty Cash card
                     grpBankAccount.style.display = 'none';
                     grpReference.style.display = 'none';
                     grpChequeDateRow.style.display = 'none';
+                    if (grpPettyCash) grpPettyCash.style.display = 'block';
 
                     bankAccountSelect.removeAttribute('required');
                     transactionRefInput.removeAttribute('required');
@@ -423,9 +496,10 @@
                     bankAccountSelect.value = '';
                     transactionRefInput.value = '';
                 } else {
-                    // Show dynamic banking/instrument fields
+                    // Show dynamic banking/instrument fields, hide Petty Cash card
                     grpBankAccount.style.display = 'block';
                     grpReference.style.display = 'block';
+                    if (grpPettyCash) grpPettyCash.style.display = 'none';
                     bankAccountSelect.setAttribute('required', 'required');
                     transactionRefInput.setAttribute('required', 'required');
 
