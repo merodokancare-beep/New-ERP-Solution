@@ -5227,6 +5227,16 @@ public class ProcurementController : Controller
         try { ViewBag.BankAccounts = await _db.BankAccounts.Where(b => b.IsActive).OrderBy(b => b.BankName).AsNoTracking().ToListAsync(); }
         catch { ViewBag.BankAccounts = new List<BankAccount>(); }
 
+        decimal pettyCashBal = 0;
+        try
+        {
+            var cashInflow = await _db.CashWithdrawals.SumAsync(w => w.Amount);
+            var cashUtilised = await _db.CashUtilisations.Where(u => u.Status != "DRAFT").SumAsync(u => u.Amount);
+            pettyCashBal = Math.Max(0, cashInflow - cashUtilised);
+        }
+        catch { }
+        ViewBag.PettyCashBalance = pettyCashBal;
+
         try
         {
             ViewBag.VendorPayments = await _db.VendorPayments.Include(vp => vp.BankAccount).OrderByDescending(vp => vp.PaymentDate).AsNoTracking().ToListAsync();
@@ -6266,6 +6276,7 @@ public class ProcurementController : Controller
         await EnsurePurchaseOrderColumnsAsync();
         var po = await _db.PurchaseOrders
             .Include(p => p.Vendor)
+            .Include(p => p.Project)
             .FirstOrDefaultAsync(p => p.Id == id);
         if (po == null) return NotFound();
 
@@ -6287,7 +6298,96 @@ public class ProcurementController : Controller
             paymentAmount = balance;
         }
 
-        var voucherNo = $"VPAY/{DateTime.Today:yyyyMMdd}/{po.Id:D4}-{DateTime.UtcNow.Ticks.ToString().Substring(12)}";
+        var isCashPayment = string.Equals(paymentMode?.Trim(), "Cash", StringComparison.OrdinalIgnoreCase);
+        string? pettyCashVoucherNo = null;
+
+        if (isCashPayment)
+        {
+            // Compute real-time available petty cash float
+            var totalInflow = await _db.CashWithdrawals.SumAsync(w => w.Amount);
+            var totalUtilised = await _db.CashUtilisations
+                .Where(u => u.Status != "DRAFT")
+                .SumAsync(u => u.Amount);
+            var availableCashInHand = Math.Max(0, totalInflow - totalUtilised);
+
+            if (paymentAmount > availableCashInHand)
+            {
+                TempData["ErrorMessage"] = $"Cannot process cash payment of ₹ {paymentAmount:N2}. Available Petty Cash balance is only ₹ {availableCashInHand:N2}. Cash payment cannot exceed available balance. Please replenish Petty Cash float or select a bank transfer mode.";
+                return RedirectToAction(nameof(Index));
+            }
+
+            var year = (paymentDate ?? DateTime.Today).Year;
+            var pcCount = await _db.CashUtilisations.CountAsync(u => u.ExpenseDate.Year == year);
+            pettyCashVoucherNo = $"PCV-{year}-{(pcCount + 1):D4}";
+
+            var currentUser = await _companyContext.GetCurrentUserAsync();
+
+            var utilisation = new CashUtilisation
+            {
+                CompanyId = po.CompanyId,
+                VoucherNumber = pettyCashVoucherNo,
+                ExpenseDate = paymentDate ?? DateTime.Today,
+                Amount = paymentAmount,
+                AllocatedAmount = 0,
+                Payee = po.Vendor?.VendorName ?? "Vendor Payment",
+                ExpenseCategory = !string.IsNullOrWhiteSpace(po.ExpenseHead) ? po.ExpenseHead : "Procurement",
+                ProjectId = po.ProjectId,
+                CostCenter = po.Project?.ProjectName,
+                Purpose = $"PO #{po.PoNumber} Cash Payment to {po.Vendor?.VendorName ?? "Vendor"}",
+                PaidBy = currentUser?.FullName ?? "Accounts Dept",
+                ApprovedBy = "System (PO Cash Disbursement)",
+                Status = "APPROVED",
+                CreatedAt = DateTime.UtcNow
+            };
+
+            _db.CashUtilisations.Add(utilisation);
+            await _db.SaveChangesAsync();
+
+            // Perform FIFO Auto-Allocation against open Cash Withdrawals
+            var needed = utilisation.Amount;
+            var availableWithdrawals = await _db.CashWithdrawals
+                .Where(w => w.Status != "CLOSED" && (w.Amount - w.UtilisedAmount) > 0)
+                .OrderBy(w => w.WithdrawalDate)
+                .ThenBy(w => w.Id)
+                .ToListAsync();
+
+            foreach (var w in availableWithdrawals)
+            {
+                var capacity = w.Amount - w.UtilisedAmount;
+                var allocAmount = Math.Min(needed, capacity);
+
+                if (allocAmount > 0)
+                {
+                    var alloc = new CashAllocation
+                    {
+                        CompanyId = utilisation.CompanyId,
+                        WithdrawalId = w.Id,
+                        UtilisationId = utilisation.Id,
+                        Amount = allocAmount,
+                        AllocationDate = paymentDate ?? DateTime.Today,
+                        AllocatedBy = "System (PO Cash Disbursement)",
+                        IsManualOverride = false
+                    };
+
+                    _db.CashAllocations.Add(alloc);
+
+                    w.UtilisedAmount += allocAmount;
+                    w.Status = w.UtilisedAmount >= w.Amount ? "FULLY_UTILISED" : "PARTLY_UTILISED";
+
+                    utilisation.AllocatedAmount += allocAmount;
+                    needed -= allocAmount;
+                }
+
+                if (needed <= 0) break;
+            }
+
+            await _db.SaveChangesAsync();
+        }
+
+        var voucherNo = isCashPayment
+            ? (pettyCashVoucherNo ?? $"VPAY/{DateTime.Today:yyyyMMdd}/{po.Id:D4}")
+            : $"VPAY/{DateTime.Today:yyyyMMdd}/{po.Id:D4}-{DateTime.UtcNow.Ticks.ToString().Substring(12)}";
+
         var selectedBankId = bankAccountId.HasValue && bankAccountId.Value > 0
             ? bankAccountId.Value
             : (await _db.BankAccounts.Where(b => b.IsActive).Select(b => b.Id).FirstOrDefaultAsync());
@@ -6301,9 +6401,11 @@ public class ProcurementController : Controller
             PaymentVoucherNo = voucherNo,
             PaymentDate = paymentDate ?? DateTime.Today,
             TotalAmountPaid = paymentAmount,
-            PaymentMode = string.IsNullOrWhiteSpace(paymentMode) ? "NEFT" : paymentMode.Trim(),
-            ChequeUtrNo = chequeUtrNo?.Trim(),
-            Remarks = remarks?.Trim(),
+            PaymentMode = isCashPayment ? "Cash" : (string.IsNullOrWhiteSpace(paymentMode) ? "NEFT" : paymentMode.Trim()),
+            ChequeUtrNo = isCashPayment ? (pettyCashVoucherNo ?? "CASH") : chequeUtrNo?.Trim(),
+            Remarks = isCashPayment
+                ? (string.IsNullOrWhiteSpace(remarks) ? $"Paid via Petty Cash Voucher {pettyCashVoucherNo}" : $"{remarks.Trim()} (Petty Cash: {pettyCashVoucherNo})")
+                : remarks?.Trim(),
             Status = "PROCESSED"
         };
         _db.VendorPayments.Add(vendorPayment);
@@ -6328,7 +6430,8 @@ public class ProcurementController : Controller
         po.MarkedPaymentType = null;
         po.MarkedForPaymentAt = null;
 
-        if (selectedBankId > 0)
+        // Deduct from bank account ONLY for non-cash bank payment modes
+        if (!isCashPayment && selectedBankId > 0)
         {
             var bank = await _db.BankAccounts.FindAsync(selectedBankId);
             if (bank != null)
@@ -6379,9 +6482,19 @@ public class ProcurementController : Controller
 
         await _db.SaveChangesAsync();
 
-        await LogPoActivityAsync(po.Id, "PAYMENT_PROCESSED", "Payment Executed & Disbursed", $"Paid ₹ {paymentAmount:N2} via {vendorPayment.PaymentMode} (Voucher: {voucherNo})", paymentAmount, paymentMode: vendorPayment.PaymentMode, voucherOrRefNo: voucherNo, remarks: remarks);
+        if (isCashPayment)
+        {
+            await LogPoActivityAsync(po.Id, "PAYMENT_PROCESSED", "Payment Executed via Petty Cash", $"Paid ₹ {paymentAmount:N2} in Cash (Petty Cash Voucher: {pettyCashVoucherNo})", paymentAmount, paymentMode: "Cash", voucherOrRefNo: pettyCashVoucherNo, remarks: remarks);
 
-        TempData["SuccessMessage"] = $"Payment of <strong>&#8377; {paymentAmount:N2}</strong> processed successfully under Voucher <strong>{voucherNo}</strong>! Purchase Order is now <strong>{po.ApprovalStatus}</strong> (Balance: &#8377; {remainingBalance:N2}).";
+            TempData["SuccessMessage"] = $"Payment of <strong>&#8377; {paymentAmount:N2}</strong> processed successfully via Cash (Petty Cash Voucher: <strong>{pettyCashVoucherNo}</strong>)! Purchase Order is now <strong>{po.ApprovalStatus}</strong> (Balance: &#8377; {remainingBalance:N2}). Available Petty Cash float updated.";
+        }
+        else
+        {
+            await LogPoActivityAsync(po.Id, "PAYMENT_PROCESSED", "Payment Executed & Disbursed", $"Paid ₹ {paymentAmount:N2} via {vendorPayment.PaymentMode} (Voucher: {voucherNo})", paymentAmount, paymentMode: vendorPayment.PaymentMode, voucherOrRefNo: voucherNo, remarks: remarks);
+
+            TempData["SuccessMessage"] = $"Payment of <strong>&#8377; {paymentAmount:N2}</strong> processed successfully under Voucher <strong>{voucherNo}</strong>! Purchase Order is now <strong>{po.ApprovalStatus}</strong> (Balance: &#8377; {remainingBalance:N2}).";
+        }
+        return RedirectToAction(nameof(Index));
         return RedirectToAction(nameof(Index));
     }
 
