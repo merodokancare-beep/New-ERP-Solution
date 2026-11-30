@@ -57,8 +57,8 @@ public class CashUtilisationInputModel
     public string? CostCenter { get; set; }
     public string Purpose { get; set; } = string.Empty;
     public string PaidBy { get; set; } = string.Empty;
-    public string ApprovedBy { get; set; } = string.Empty;
-    public string Status { get; set; } = "APPROVED"; // Draft, Approved, Posted
+    public string? ApprovedBy { get; set; }
+    public string Status { get; set; } = "DRAFT"; // Draft, Approved, Posted
     public bool AutoAllocateFifo { get; set; } = true;
 }
 

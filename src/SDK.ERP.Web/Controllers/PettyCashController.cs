@@ -283,6 +283,23 @@ public class PettyCashController : Controller
             }
         }
 
+        string approvedBy = "Pending Approval";
+        if (model.Status == "APPROVED" || model.Status == "POSTED")
+        {
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Username == User.Identity.Name || u.Email == User.Identity.Name);
+            approvedBy = user?.FullName ?? User.Identity?.Name ?? "Authorized Approver";
+        }
+        else if (!string.IsNullOrWhiteSpace(model.ApprovedBy))
+        {
+            approvedBy = model.ApprovedBy.Trim();
+        }
+
+        string? costCenter = model.CostCenter;
+        if (string.IsNullOrWhiteSpace(costCenter) && model.ProjectId.HasValue && model.ProjectId.Value > 0)
+        {
+            costCenter = await _db.Projects.Where(p => p.Id == model.ProjectId.Value).Select(p => p.ProjectName).FirstOrDefaultAsync();
+        }
+
         var utilisation = new CashUtilisation
         {
             CompanyId = companyId,
@@ -294,12 +311,12 @@ public class PettyCashController : Controller
             ExpenseCategory = model.ExpenseCategory.Trim(),
             ExpenseAccountId = model.ExpenseAccountId,
             ProjectId = model.ProjectId,
-            CostCenter = model.CostCenter,
+            CostCenter = costCenter,
             Purpose = model.Purpose.Trim(),
             AttachmentFileName = attachmentFileName,
             AttachmentFilePath = attachmentFilePath,
             PaidBy = string.IsNullOrWhiteSpace(model.PaidBy) ? "Custodian" : model.PaidBy.Trim(),
-            ApprovedBy = string.IsNullOrWhiteSpace(model.ApprovedBy) ? "Authorized Approver" : model.ApprovedBy.Trim(),
+            ApprovedBy = approvedBy,
             Status = model.Status,
             CreatedAt = DateTime.UtcNow
         };
@@ -351,9 +368,15 @@ public class PettyCashController : Controller
 
         utilisation.Status = status;
 
-        if ((status == "APPROVED" || status == "POSTED") && autoAllocate && utilisation.AllocatedAmount < utilisation.Amount)
+        if (status == "APPROVED" || status == "POSTED")
         {
-            await InternalFifoAllocateAsync(utilisation, "System (FIFO on Approval)");
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Username == User.Identity.Name || u.Email == User.Identity.Name);
+            utilisation.ApprovedBy = user?.FullName ?? User.Identity?.Name ?? "Authorized Approver";
+
+            if (autoAllocate && utilisation.AllocatedAmount < utilisation.Amount)
+            {
+                await InternalFifoAllocateAsync(utilisation, "System (FIFO on Approval)");
+            }
         }
 
         await _db.SaveChangesAsync();

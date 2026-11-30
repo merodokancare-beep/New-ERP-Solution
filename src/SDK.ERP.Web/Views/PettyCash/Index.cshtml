@@ -605,7 +605,16 @@
                                             </td>
                                             <td class="text-truncate" style="max-width: 180px;" title="@u.Purpose">@u.Purpose</td>
                                             <td>@u.PaidBy</td>
-                                            <td>@u.ApprovedBy</td>
+                                            <td>
+                                                @if (u.Status == "DRAFT" || string.IsNullOrWhiteSpace(u.ApprovedBy) || u.ApprovedBy == "Pending Approval")
+                                                {
+                                                    <span class="badge badge-soft-warning"><i class="fa-solid fa-clock-rotate-left me-1"></i>Pending</span>
+                                                }
+                                                else
+                                                {
+                                                    <span>@u.ApprovedBy</span>
+                                                }
+                                            </td>
                                             <td>
                                                 @if (!string.IsNullOrEmpty(u.AttachmentFilePath))
                                                 {
@@ -1110,26 +1119,20 @@
                             </select>
                         </div>
                         <div class="col-12 col-md-6">
-                            <label class="form-label fw-semibold" style="font-size: 13px;">Cost Centre Name</label>
-                            <input type="text" class="form-control form-control-sm" name="CostCenter" placeholder="e.g. HQ Administration or Site Office" />
-                        </div>
-
-                        <div class="col-12 col-md-6">
                             <label class="form-label fw-semibold" style="font-size: 13px;">Paid By (Custodian) <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm" name="PaidBy" list="userList" placeholder="e.g. Ramesh Kumar (Custodian)" required />
-                        </div>
-                        <div class="col-12 col-md-6">
-                            <label class="form-label fw-semibold" style="font-size: 13px;">Approved By <span class="text-danger">*</span></label>
-                            <input type="text" class="form-control form-control-sm" name="ApprovedBy" list="userList" placeholder="e.g. Project Manager / Finance Head" required />
                         </div>
 
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-semibold" style="font-size: 13px;">Initial Voucher Status</label>
                             <select class="form-select form-select-sm" name="Status" id="expenseStatusSelect" onchange="validateExpenseAmount()">
-                                <option value="POSTED" selected>Posted (Immediately Finalized)</option>
-                                <option value="APPROVED">Approved (Awaiting Posting)</option>
-                                <option value="DRAFT">Draft</option>
+                                <option value="DRAFT" selected>Draft (Enters Approval Cycle)</option>
+                                <option value="APPROVED">Approved (Authorized)</option>
+                                <option value="POSTED">Posted (Immediately Finalized)</option>
                             </select>
+                            <div class="form-text text-muted" style="font-size: 11px;">
+                                <i class="fa-solid fa-circle-check text-primary me-1"></i> Will be approved by authorized personnel in the approval workflow.
+                            </div>
                         </div>
                         <div class="col-12 col-md-6">
                             <label class="form-label fw-semibold" style="font-size: 13px;">Bill / Receipt Attachment (PDF/Image)</label>
