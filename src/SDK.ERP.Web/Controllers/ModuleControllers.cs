@@ -2003,6 +2003,20 @@ public class ProjectsController : Controller
             ViewBag.ProjectDocCounts = new Dictionary<long, int>();
         }
 
+        try
+        {
+            var projectAttachments = await _db.DocumentAttachments
+                .Where(d => d.EntityType == "Project")
+                .OrderByDescending(d => d.Id)
+                .AsNoTracking()
+                .ToListAsync();
+            ViewBag.ProjectAttachments = projectAttachments.GroupBy(d => d.EntityId).ToDictionary(g => g.Key, g => g.FirstOrDefault());
+        }
+        catch
+        {
+            ViewBag.ProjectAttachments = new Dictionary<long, DocumentAttachment>();
+        }
+
         var divisions = projects
             .Where(p => !string.IsNullOrWhiteSpace(p.Division))
             .Select(p => p.Division!.Trim())
@@ -2455,10 +2469,16 @@ public class ProjectsController : Controller
         long? managerId,
         string status,
         string? physicalFileStatus,
-        string? description)
+        string? description,
+        string? clientPoNumber = null,
+        string? documentTitle = null,
+        IFormFile? projectDocument = null)
     {
         await EnsureProjectColumnsAsync();
-        var project = await _db.Projects.FindAsync(id);
+        var project = await _db.Projects
+            .Include(p => p.PurchaseOrders).ThenInclude(po => po.Attachment)
+            .FirstOrDefaultAsync(p => p.Id == id);
+
         if (project == null)
         {
             TempData["ErrorMessage"] = "Project not found.";
@@ -2482,6 +2502,76 @@ public class ProjectsController : Controller
         {
             project.Status = string.IsNullOrWhiteSpace(status) ? project.Status : status.Trim().ToUpperInvariant();
         }
+
+        // Handle Project Document upload if provided
+        DocumentAttachment? attachment = null;
+        if (projectDocument != null && projectDocument.Length > 0)
+        {
+            var company = await _companyContext.GetCurrentCompanyAsync();
+            var uploadsFolder = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads", "tenants", $"org_{company.Id}", "projects", project.Id.ToString());
+            if (!Directory.Exists(uploadsFolder)) Directory.CreateDirectory(uploadsFolder);
+
+            var safeFileName = $"doc_{DateTime.UtcNow.Ticks}_{Path.GetFileName(projectDocument.FileName)}";
+            var filePath = Path.Combine(uploadsFolder, safeFileName);
+            using (var stream = new FileStream(filePath, FileMode.Create))
+            {
+                await projectDocument.CopyToAsync(stream);
+            }
+
+            var relativePath = $"/uploads/tenants/org_{company.Id}/projects/{project.Id}/{safeFileName}";
+            var effectiveUserId = project.ManagerId ?? await GetEffectiveUserIdAsync();
+            attachment = new DocumentAttachment
+            {
+                EntityType = "Project",
+                EntityId = project.Id,
+                FileName = projectDocument.FileName,
+                FilePath = relativePath,
+                FileSizeBytes = projectDocument.Length,
+                MimeType = projectDocument.ContentType ?? "application/octet-stream",
+                FileHashSha256 = Guid.NewGuid().ToString("N"),
+                UploadedBy = effectiveUserId,
+                UploaderId = effectiveUserId,
+                UploadedAt = DateTime.UtcNow,
+                VersionNumber = 1
+            };
+            _db.DocumentAttachments.Add(attachment);
+            await _db.SaveChangesAsync();
+
+            // When a document is uploaded, set physical status to Created if not specified
+            if (string.IsNullOrWhiteSpace(physicalFileStatus) || physicalFileStatus == "Not Create")
+            {
+                physicalFileStatus = "Created";
+            }
+        }
+
+        // Update or create ProjectPo (Client Work Order / PO)
+        var existingPo = project.PurchaseOrders?.OrderByDescending(x => x.Id).FirstOrDefault();
+        if (existingPo != null)
+        {
+            if (!string.IsNullOrWhiteSpace(clientPoNumber))
+                existingPo.ClientPoNumber = clientPoNumber.Trim();
+            if (!string.IsNullOrWhiteSpace(documentTitle))
+                existingPo.ScopeOfWork = documentTitle.Trim();
+            if (attachment != null)
+                existingPo.AttachmentDocId = attachment.Id;
+            existingPo.PoValue = contractValue;
+            existingPo.ValidityEndDate = expectedEndDate;
+        }
+        else if (!string.IsNullOrWhiteSpace(clientPoNumber) || attachment != null)
+        {
+            var newPo = new ProjectPo
+            {
+                ProjectId = project.Id,
+                ClientPoNumber = string.IsNullOrWhiteSpace(clientPoNumber) ? $"WO-{project.ProjectCode}" : clientPoNumber.Trim(),
+                PoDate = startDate == default ? DateTime.Today : startDate,
+                PoValue = contractValue,
+                ValidityEndDate = expectedEndDate,
+                ScopeOfWork = string.IsNullOrWhiteSpace(documentTitle) ? "Client Work Order / Contract Agreement" : documentTitle.Trim(),
+                AttachmentDocId = attachment?.Id
+            };
+            _db.ProjectPos.Add(newPo);
+        }
+
         project.PhysicalFileStatus = string.IsNullOrWhiteSpace(physicalFileStatus) ? project.PhysicalFileStatus : physicalFileStatus.Trim();
         project.Description = description?.Trim();
         project.UpdatedAt = DateTime.UtcNow;

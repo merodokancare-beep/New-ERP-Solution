@@ -629,8 +629,21 @@
                     var advRec = projectAdvanceMap.TryGetValue(p.Id, out var ar) ? ar : 0m;
                     var balDue = Math.Max(0, p.ContractValue - totalRec);
 
-                    // Physical file status logic
-                    var hasDocs = (docCounts.ContainsKey(p.Id) && docCounts[p.Id] > 0) || p.PurchaseOrders.Any(po => po.AttachmentDocId != null);
+                    // Physical file status & project document logic
+                    var firstPo = p.PurchaseOrders?.OrderByDescending(x => x.Id).FirstOrDefault();
+                    var clientPoNum = firstPo?.ClientPoNumber ?? "";
+                    var docScope = firstPo?.ScopeOfWork ?? "Client Work Order";
+                    var docPath = firstPo?.Attachment?.FilePath ?? "";
+                    var docName = firstPo?.Attachment?.FileName ?? "";
+
+                    var directAttachment = (ViewBag.ProjectAttachments as Dictionary<long, SDK.ERP.Domain.Entities.Admin.DocumentAttachment>)?.GetValueOrDefault(p.Id);
+                    if (string.IsNullOrEmpty(docPath) && directAttachment != null)
+                    {
+                        docPath = directAttachment.FilePath;
+                        docName = directAttachment.FileName;
+                    }
+
+                    var hasDocs = (docCounts.ContainsKey(p.Id) && docCounts[p.Id] > 0) || !string.IsNullOrEmpty(docPath) || (p.PurchaseOrders != null && p.PurchaseOrders.Any(po => po.AttachmentDocId != null));
                     var physicalStatus = !string.IsNullOrWhiteSpace(p.PhysicalFileStatus) ? p.PhysicalFileStatus : (hasDocs ? "Created" : "Not Create");
                     var isCreated = physicalStatus.Equals("Created", StringComparison.OrdinalIgnoreCase) || physicalStatus.Equals("Available", StringComparison.OrdinalIgnoreCase);
 
@@ -675,6 +688,10 @@
                          data-status-category="@statusCategory"
                          data-physical-status="@physicalStatus"
                          data-description="@desc"
+                         data-client-po-number="@clientPoNum"
+                         data-document-title="@docScope"
+                         data-document-path="@docPath"
+                         data-document-name="@docName"
                          data-closure-reason="@(p.ClosureReason ?? "")"
                          data-closure-notes="@(p.ClosureNotes ?? "")"
                          data-closure-doc-path="@(p.ClosureDocumentPath ?? "")"
@@ -702,6 +719,12 @@
                                         <span class="badge-file-status @(isCreated ? "badge-file-created" : "badge-file-notcreated")">
                                             @physicalStatus
                                         </span>
+                                        @if (!string.IsNullOrEmpty(docPath))
+                                        {
+                                            <a href="@docPath" target="_blank" class="badge bg-light text-primary border text-decoration-none ms-1 py-1" style="font-size: 11px; font-weight: 600;" title="View / Download Project Document">
+                                                <i class="fa-solid fa-file-arrow-down text-primary me-1"></i>@(string.IsNullOrEmpty(docName) ? "View Document" : docName)
+                                            </a>
+                                        }
                                     </div>
                                 </div>
 
@@ -1007,7 +1030,7 @@
 <div class="modal fade" id="editProjectModal" tabindex="-1" aria-labelledby="editProjectModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content border-0 shadow-lg" style="border-radius: 12px; overflow: hidden;">
-            <form method="post" asp-controller="Projects" asp-action="Edit">
+            <form method="post" asp-controller="Projects" asp-action="Edit" enctype="multipart/form-data">
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="id" id="editProjectId" />
                 <div class="modal-header" style="background: linear-gradient(135deg, #0284C7, #0F172A); color: #FFFFFF;">
@@ -1084,6 +1107,32 @@
                         <div class="col-12">
                             <label class="form-label fw-bold" style="font-size: 12px;">Description / File Path / Link</label>
                             <input type="text" name="description" id="editDescription" class="form-control" />
+                        </div>
+
+                        <!-- Work Order / PO Attachment -->
+                        <div class="col-12 mt-2 pt-2 border-top">
+                            <h6 class="fw-bold text-dark mb-1" style="font-size: 13px;">
+                                <i class="fa-solid fa-file-contract text-primary me-2"></i>Client Work Order &amp; Document Attachment
+                            </h6>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-bold" style="font-size: 12px;">Work Order / PO Number</label>
+                            <input type="text" name="clientPoNumber" id="editClientPoNumber" class="form-control" placeholder="e.g. WO-2026-001 or PO/CLIENT/01" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-bold" style="font-size: 12px;">Document Classification</label>
+                            <select name="documentTitle" id="editDocumentTitle" class="form-select">
+                                <option value="Client Work Order">Client Work Order (WO)</option>
+                                <option value="Client Purchase Order">Client Purchase Order (PO)</option>
+                                <option value="Contract Agreement">Formal Contract Agreement</option>
+                                <option value="Tender / Scope Document">Tender / Scope Document</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label fw-bold" style="font-size: 12px;">Upload Project Document (Optional / Replace)</label>
+                            <input type="file" name="projectDocument" id="editProjectDocument" class="form-control" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.zip" />
+                            <small class="text-muted" style="font-size: 11px;">Upload a signed Work Order, Purchase Order, Contract Agreement, or Scope document (PDF, Word, Images, ZIP).</small>
+                            <div id="editExistingDocContainer" class="mt-2" style="display: none;"></div>
                         </div>
                     </div>
                 </div>
@@ -1529,6 +1578,31 @@
         document.getElementById("editStatus").value = item.dataset.status || "OPEN";
         document.getElementById("editPhysicalFileStatus").value = item.dataset.physicalStatus || "Not Create";
         document.getElementById("editDescription").value = item.dataset.description || "";
+        document.getElementById("editClientPoNumber").value = item.dataset.clientPoNumber || "";
+        document.getElementById("editDocumentTitle").value = item.dataset.documentTitle || "Client Work Order";
+        document.getElementById("editProjectDocument").value = "";
+
+        const existingDocBox = document.getElementById("editExistingDocContainer");
+        if (item.dataset.documentPath) {
+            existingDocBox.innerHTML = `
+                <div class="d-flex align-items-center justify-content-between p-2 rounded bg-light border mt-1" style="font-size: 12px;">
+                    <div class="d-flex align-items-center text-truncate">
+                        <i class="fa-solid fa-file-pdf text-danger fs-5 me-2"></i>
+                        <div>
+                            <span class="fw-bold text-dark d-block text-truncate" style="max-width: 340px;">${item.dataset.documentName || 'Attached Project Document'}</span>
+                            <span class="text-muted" style="font-size: 11px;">Current attached document</span>
+                        </div>
+                    </div>
+                    <a href="${item.dataset.documentPath}" target="_blank" class="btn btn-sm btn-outline-primary px-2 py-1 ms-2" style="font-size: 11px;">
+                        <i class="fa-solid fa-arrow-up-right-from-square me-1"></i> View / Download
+                    </a>
+                </div>
+            `;
+            existingDocBox.style.display = "block";
+        } else {
+            existingDocBox.innerHTML = "";
+            existingDocBox.style.display = "none";
+        }
 
         const modal = new bootstrap.Modal(document.getElementById("editProjectModal"));
         modal.show();
