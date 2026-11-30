@@ -95,6 +95,16 @@ public class ExpensesController : Controller
         try { projects = await _db.Projects.OrderBy(p => p.ProjectName).AsNoTracking().ToListAsync(); } catch { }
         try { bankAccounts = await _db.BankAccounts.Where(b => b.IsActive).OrderBy(b => b.BankName).AsNoTracking().ToListAsync(); } catch { }
 
+        decimal pettyCashBal = 0;
+        try
+        {
+            var cashInflow = await _db.CashWithdrawals.SumAsync(w => w.Amount);
+            var cashUtilised = await _db.CashUtilisations.Where(u => u.Status != "DRAFT").SumAsync(u => u.Amount);
+            pettyCashBal = Math.Max(0, cashInflow - cashUtilised);
+        }
+        catch { }
+        ViewBag.PettyCashBalance = pettyCashBal;
+
         ViewBag.ActiveTab = normalizedTab;
         ViewBag.Search = search ?? string.Empty;
         ViewBag.SelectedProjectId = projectId;
@@ -522,17 +532,141 @@ public class ExpensesController : Controller
         expense.SettledByUserId = user.Id;
         expense.SettledByUserName = string.IsNullOrEmpty(user.FullName) ? user.Username : user.FullName;
         expense.SettledAt = settlementDate ?? DateTime.UtcNow;
-        expense.SettlementPaymentMode = string.IsNullOrWhiteSpace(settlementMode) ? "Bank Transfer" : settlementMode.Trim();
-        expense.SettlementReference = referenceNo?.Trim();
         expense.SettlementNotes = settlementNotes?.Trim();
 
-        if (bankAccountId.HasValue)
+        var modeNormalized = (settlementMode ?? expense.PaymentMode ?? "").Trim();
+        var isCash = string.Equals(modeNormalized, "Cash", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(modeNormalized, "Cash Counter", StringComparison.OrdinalIgnoreCase);
+
+        string? pettyCashVoucherNo = null;
+
+        if (isCash)
         {
-            var bank = await _db.BankAccounts.FindAsync(bankAccountId.Value);
-            if (bank != null)
+            expense.SettlementPaymentMode = "Cash Counter";
+            expense.SettlementBankAccountId = null;
+            expense.SettlementBankName = null;
+
+            // Check if a Petty Cash Voucher was already created during entry
+            CashUtilisation? existingUtilisation = null;
+            if (!string.IsNullOrWhiteSpace(expense.TransactionReference) && expense.TransactionReference.StartsWith("PCV-", StringComparison.OrdinalIgnoreCase))
             {
-                expense.SettlementBankAccountId = bank.Id;
-                expense.SettlementBankName = $"{bank.BankName} - {bank.AccountNumber}";
+                existingUtilisation = await _db.CashUtilisations.FirstOrDefaultAsync(u => u.VoucherNumber == expense.TransactionReference);
+            }
+
+            if (existingUtilisation != null)
+            {
+                pettyCashVoucherNo = existingUtilisation.VoucherNumber;
+            }
+            else
+            {
+                // Validate cash balance
+                var cashInflow = await _db.CashWithdrawals.SumAsync(w => w.Amount);
+                var cashUtilised = await _db.CashUtilisations.Where(u => u.Status != "DRAFT").SumAsync(u => u.Amount);
+                var availableCashInHand = Math.Max(0, cashInflow - cashUtilised);
+
+                if (expense.Amount > availableCashInHand)
+                {
+                    TempData["ErrorMessage"] = $"Cannot settle via Cash. Disbursement amount of ₹{expense.Amount:N2} exceeds available Petty Cash balance of ₹{availableCashInHand:N2}. Please replenish Petty Cash float or select a bank transfer mode.";
+                    return RedirectToAction(nameof(Index), new { tab = "unsettled" });
+                }
+
+                var year = (settlementDate ?? DateTime.Today).Year;
+                var pcCount = await _db.CashUtilisations.CountAsync(u => u.ExpenseDate.Year == year);
+                pettyCashVoucherNo = $"PCV-{year}-{(pcCount + 1):D4}";
+
+                string payee = "Direct Payment";
+                if (expense.VendorId.HasValue && expense.VendorId.Value > 0)
+                {
+                    var vendor = await _db.Vendors.FindAsync(expense.VendorId.Value);
+                    if (vendor != null) payee = vendor.VendorName;
+                }
+                else if (!string.IsNullOrWhiteSpace(expense.ExpenseHead))
+                {
+                    payee = expense.ExpenseHead;
+                }
+
+                var projectName = expense.ProjectId.HasValue
+                    ? await _db.Projects.Where(p => p.Id == expense.ProjectId.Value).Select(p => p.ProjectName).FirstOrDefaultAsync()
+                    : null;
+
+                var utilisation = new CashUtilisation
+                {
+                    CompanyId = company.Id,
+                    VoucherNumber = pettyCashVoucherNo,
+                    ExpenseDate = settlementDate ?? DateTime.Today,
+                    Amount = expense.Amount,
+                    AllocatedAmount = 0,
+                    Payee = payee,
+                    ExpenseCategory = !string.IsNullOrWhiteSpace(expense.ExpenseHead) ? expense.ExpenseHead : "Direct Payment",
+                    ProjectId = expense.ProjectId,
+                    CostCenter = projectName,
+                    Purpose = $"Direct Payment: {expense.Purpose}",
+                    PaidBy = string.IsNullOrEmpty(user.FullName) ? user.Username : user.FullName,
+                    ApprovedBy = "System (Direct Cash Settlement)",
+                    Status = "APPROVED",
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                _db.CashUtilisations.Add(utilisation);
+                await _db.SaveChangesAsync();
+
+                // Auto FIFO allocate
+                var needed = utilisation.Amount;
+                var availableWithdrawals = await _db.CashWithdrawals
+                    .Where(w => w.Status != "CLOSED" && (w.Amount - w.UtilisedAmount) > 0)
+                    .OrderBy(w => w.WithdrawalDate)
+                    .ThenBy(w => w.Id)
+                    .ToListAsync();
+
+                foreach (var w in availableWithdrawals)
+                {
+                    var capacity = w.Amount - w.UtilisedAmount;
+                    var allocAmount = Math.Min(needed, capacity);
+
+                    if (allocAmount > 0)
+                    {
+                        var alloc = new CashAllocation
+                        {
+                            CompanyId = utilisation.CompanyId,
+                            WithdrawalId = w.Id,
+                            UtilisationId = utilisation.Id,
+                            Amount = allocAmount,
+                            AllocationDate = settlementDate ?? DateTime.Today,
+                            AllocatedBy = "System (Direct Cash Settlement)",
+                            IsManualOverride = false
+                        };
+
+                        _db.CashAllocations.Add(alloc);
+
+                        w.UtilisedAmount += allocAmount;
+                        w.Status = w.UtilisedAmount >= w.Amount ? "FULLY_UTILISED" : "PARTLY_UTILISED";
+
+                        utilisation.AllocatedAmount += allocAmount;
+                        needed -= allocAmount;
+                    }
+
+                    if (needed <= 0) break;
+                }
+
+                await _db.SaveChangesAsync();
+            }
+
+            expense.SettlementReference = pettyCashVoucherNo;
+        }
+        else
+        {
+            expense.SettlementPaymentMode = string.IsNullOrWhiteSpace(settlementMode) ? "Bank Transfer" : settlementMode.Trim();
+            expense.SettlementReference = referenceNo?.Trim();
+
+            if (bankAccountId.HasValue)
+            {
+                var bank = await _db.BankAccounts.FindAsync(bankAccountId.Value);
+                if (bank != null)
+                {
+                    expense.SettlementBankAccountId = bank.Id;
+                    expense.SettlementBankName = $"{bank.BankName} - {bank.AccountNumber}";
+                    bank.BookBalance -= expense.Amount;
+                }
             }
         }
 
