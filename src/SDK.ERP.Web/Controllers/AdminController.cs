@@ -259,6 +259,8 @@ public class AdminController : Controller
 
                         await _db.GrnItems.IgnoreQueryFilters().ExecuteDeleteAsync();
                         await _db.PurchaseBillItems.IgnoreQueryFilters().ExecuteDeleteAsync();
+                        try { await _db.Database.ExecuteSqlRawAsync("DELETE FROM [dbo].[PurchaseOrderLogs]"); } catch { }
+                        try { await _db.PurchaseOrderLogs.IgnoreQueryFilters().ExecuteDeleteAsync(); } catch { }
                         try { await _db.PurchaseOrderItems.IgnoreQueryFilters().ExecuteDeleteAsync(); } catch { }
                         await _db.PurchaseRequisitionItems.IgnoreQueryFilters().ExecuteDeleteAsync();
                         await _db.SalesInvoiceItems.IgnoreQueryFilters().ExecuteDeleteAsync();
@@ -278,6 +280,8 @@ public class AdminController : Controller
                         if (poIds.Any())
                         {
                             var poIdsCsv = string.Join(",", poIds);
+                            try { await _db.Database.ExecuteSqlRawAsync($"DELETE FROM [dbo].[PurchaseOrderLogs] WHERE [PurchaseOrderId] IN ({poIdsCsv}) OR [PoId] IN ({poIdsCsv})"); } catch { }
+                            try { await _db.PurchaseOrderLogs.Where(x => poIds.Contains(x.PoId)).ExecuteDeleteAsync(); } catch { }
                             try { await _db.Database.ExecuteSqlRawAsync($"DELETE FROM [dbo].[PurchaseOrderItems] WHERE [PurchaseOrderId] IN ({poIdsCsv}) OR [PoId] IN ({poIdsCsv})"); } catch { }
                             try { await _db.Database.ExecuteSqlRawAsync($"DELETE FROM [dbo].[GoodsReceiptNotes] WHERE [PoId] IN ({poIdsCsv})"); } catch { }
                         }
@@ -387,24 +391,7 @@ public class AdminController : Controller
                     }
 
                     // -------------------------------------------------------------
-                    // STAGE 5: Operations, Support Tickets & Requests
-                    // -------------------------------------------------------------
-                    if (isAll)
-                    {
-                        await _db.SupportTickets.IgnoreQueryFilters().ExecuteDeleteAsync();
-                        await _db.ApprovalRequests.IgnoreQueryFilters().ExecuteDeleteAsync();
-                        await _db.DocumentAttachments.IgnoreQueryFilters().ExecuteDeleteAsync();
-                    }
-                    else
-                    {
-                        var userIds = await _db.Users.Where(u => u.CompanyId == companyId).Select(u => u.Id).ToListAsync();
-                        await _db.SupportTickets.Where(x => userIds.Contains(x.RaisedByUserId)).ExecuteDeleteAsync();
-                        await _db.ApprovalRequests.Where(x => userIds.Contains(x.RequestedBy)).ExecuteDeleteAsync();
-                        await _db.DocumentAttachments.Where(x => x.UploadedBy != null && userIds.Contains(x.UploadedBy.Value)).ExecuteDeleteAsync();
-                    }
-
-                    // -------------------------------------------------------------
-                    // STAGE 6: General Ledger Parent Entries (Safe now, all dependents removed)
+                    // STAGE 5: General Ledger Parent Entries (Must be removed before Projects due to ProjectId FK)
                     // -------------------------------------------------------------
                     if (isAll)
                     {
@@ -416,7 +403,7 @@ public class AdminController : Controller
                     }
 
                     // -------------------------------------------------------------
-                    // STAGE 7: Projects & Milestones (Safe now, all project references removed)
+                    // STAGE 6: Projects & Milestones (Must be removed before DocumentAttachments due to Attachment FKs)
                     // -------------------------------------------------------------
                     if (model.ResetProjects)
                     {
@@ -437,6 +424,23 @@ public class AdminController : Controller
                             await _db.ProjectPos.Where(x => projIds.Contains(x.ProjectId)).ExecuteDeleteAsync();
                             await _db.Projects.Where(x => x.CompanyId == companyId).ExecuteDeleteAsync();
                         }
+                    }
+
+                    // -------------------------------------------------------------
+                    // STAGE 7: Operations, Support Tickets, Requests & Attachments
+                    // -------------------------------------------------------------
+                    if (isAll)
+                    {
+                        await _db.SupportTickets.IgnoreQueryFilters().ExecuteDeleteAsync();
+                        await _db.ApprovalRequests.IgnoreQueryFilters().ExecuteDeleteAsync();
+                        await _db.DocumentAttachments.IgnoreQueryFilters().ExecuteDeleteAsync();
+                    }
+                    else
+                    {
+                        var userIds = await _db.Users.Where(u => u.CompanyId == companyId).Select(u => u.Id).ToListAsync();
+                        await _db.SupportTickets.Where(x => userIds.Contains(x.RaisedByUserId)).ExecuteDeleteAsync();
+                        await _db.ApprovalRequests.Where(x => userIds.Contains(x.RequestedBy)).ExecuteDeleteAsync();
+                        await _db.DocumentAttachments.Where(x => x.UploadedBy != null && userIds.Contains(x.UploadedBy.Value)).ExecuteDeleteAsync();
                     }
 
                     // -------------------------------------------------------------
