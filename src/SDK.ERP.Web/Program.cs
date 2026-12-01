@@ -933,6 +933,48 @@ using (var scope = app.Services.CreateScope())
         }
 
         await SeedData.InitializeAsync(db);
+
+        // Lockout Prevention Safeguard: Ensure every company has at least one active SUPER_ADMIN
+        try
+        {
+            var superAdminRole = await db.Roles.AsNoTracking().FirstOrDefaultAsync(r => r.RoleName == "SUPER_ADMIN");
+            if (superAdminRole != null)
+            {
+                var companyIds = await db.Companies.AsNoTracking().Select(c => c.Id).ToListAsync();
+                foreach (var cid in companyIds)
+                {
+                    var hasActiveSuperAdmin = await db.Users.IgnoreQueryFilters()
+                        .AnyAsync(u => u.CompanyId == cid && u.IsActive && u.RoleId == superAdminRole.Id);
+
+                    if (!hasActiveSuperAdmin)
+                    {
+                        var companyUsers = await db.Users.IgnoreQueryFilters()
+                            .Where(u => u.CompanyId == cid && u.IsActive)
+                            .OrderBy(u => u.Id)
+                            .ToListAsync();
+
+                        var ownerUser = companyUsers.FirstOrDefault(u =>
+                                !string.IsNullOrWhiteSpace(u.Designation) &&
+                                (u.Designation.Contains("Owner", StringComparison.OrdinalIgnoreCase) ||
+                                 u.Designation.Contains("Managing Director", StringComparison.OrdinalIgnoreCase) ||
+                                 u.Designation.Contains("CEO", StringComparison.OrdinalIgnoreCase)))
+                            ?? companyUsers.FirstOrDefault(u => u.Username.Equals("admin", StringComparison.OrdinalIgnoreCase))
+                            ?? companyUsers.FirstOrDefault();
+
+                        if (ownerUser != null)
+                        {
+                            ownerUser.RoleId = superAdminRole.Id;
+                            await db.SaveChangesAsync();
+                            app.Logger.LogWarning("Auto-restored SUPER_ADMIN role for owner account '{User}' (Company {Cid}) because no active SUPER_ADMIN existed.", ownerUser.Username, cid);
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogWarning("Super Admin lockout check note: {Msg}", ex.Message);
+        }
     }
     catch (Exception ex)
     {
