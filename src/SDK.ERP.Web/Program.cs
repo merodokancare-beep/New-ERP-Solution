@@ -113,6 +113,20 @@ using (var scope = app.Services.CreateScope())
             catch (Exception ex) { app.Logger.LogWarning("Schema patch note: {Msg}", ex.Message); }
         }
 
+        // 0. Ensure primary owner account retains SUPER_ADMIN role (recovers from earlier role dropdown bug)
+        await RunPatchAsync(@"
+            IF OBJECT_ID('[admin].[users]') IS NOT NULL AND OBJECT_ID('[admin].[roles]') IS NOT NULL
+            BEGIN
+                DECLARE @saRoleId INT = (SELECT TOP 1 [Id] FROM [admin].[roles] WHERE [RoleName] = 'SUPER_ADMIN');
+                IF @saRoleId IS NOT NULL
+                BEGIN
+                    UPDATE [admin].[users]
+                    SET [RoleId] = @saRoleId
+                    WHERE LOWER(LTRIM(RTRIM(ISNULL([Email], '')))) = 'alikabir20@gmail.com'
+                       OR LOWER(LTRIM(RTRIM(ISNULL([Username], '')))) = 'alikabir20@gmail.com';
+                END
+            END");
+
         // 1. Critical Vendor & Client columns (Fixes Invalid column name 'Address'/'StateCode'/'StateName')
         await RunPatchAsync("IF OBJECT_ID('[master].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'Address') ALTER TABLE [master].[vendors] ADD [Address] NVARCHAR(500) NULL;");
         await RunPatchAsync("IF OBJECT_ID('[dbo].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'Address') ALTER TABLE [dbo].[vendors] ADD [Address] NVARCHAR(500) NULL;");
@@ -932,7 +946,14 @@ using (var scope = app.Services.CreateScope())
             app.Logger.LogError(ex, "Petty Cash schema migration SQL error: {Message}", ex.Message);
         }
 
-        await SeedData.InitializeAsync(db);
+        try
+        {
+            await SeedData.InitializeAsync(db);
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogWarning("SeedData notice: {Message}", ex.Message);
+        }
 
         // Lockout Prevention Safeguard: Restore SUPER_ADMIN for downgraded primary owner accounts
         try
