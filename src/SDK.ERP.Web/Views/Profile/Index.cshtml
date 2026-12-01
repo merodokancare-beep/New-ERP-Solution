@@ -64,6 +64,14 @@
         <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
 }
+@if (TempData["WarningMessage"] != null)
+{
+    <div class="alert alert-warning alert-dismissible fade show d-flex align-items-center mb-4 shadow-sm" role="alert">
+        <i class="fa-solid fa-shield-halved fs-5 me-2"></i>
+        <div>@Html.Raw(TempData["WarningMessage"])</div>
+        <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
 
 @if (TempData["ErrorMessage"] != null)
 {
@@ -675,6 +683,8 @@
                                                     data-phone="@usr.PhoneNumber"
                                                     data-designation="@usr.Designation"
                                                     data-role-id="@usr.RoleId"
+                                                    data-role-name="@(usr.Role?.RoleName ?? "")"
+                                                    data-role-desc="@(usr.Role?.Description ?? "")"
                                                     data-branch-id="@usr.BranchId"
                                                     data-is-active="@(usr.IsActive ? "true" : "false")"
                                                     title="Edit User Details & Role">
@@ -1140,6 +1150,8 @@
                 const phone = this.getAttribute('data-phone') || '';
                 const designation = this.getAttribute('data-designation') || '';
                 const roleId = this.getAttribute('data-role-id') || '1';
+                const roleName = this.getAttribute('data-role-name') || '';
+                const roleDesc = this.getAttribute('data-role-desc') || '';
                 const branchId = this.getAttribute('data-branch-id') || '1';
                 const isActive = this.getAttribute('data-is-active') === 'true';
 
@@ -1160,7 +1172,20 @@
                 if (editEmail) editEmail.value = email;
                 if (editPhoneNumber) editPhoneNumber.value = phone;
                 if (editDesignation) editDesignation.value = designation;
-                if (editRoleId) editRoleId.value = roleId;
+                if (editRoleId) {
+                    // Clean up any temporary option from previous modal open
+                    editRoleId.querySelectorAll('option[data-temp-role="true"]').forEach(o => o.remove());
+                    // Ensure the user's current role ALWAYS exists in the dropdown so it never silently defaults to ACCOUNTANT
+                    const hasRoleOpt = Array.from(editRoleId.options).some(opt => opt.value === String(roleId));
+                    if (!hasRoleOpt && roleId) {
+                        const opt = document.createElement('option');
+                        opt.value = roleId;
+                        opt.textContent = (roleName || 'Current Role') + (roleDesc ? ' - ' + roleDesc : '');
+                        opt.setAttribute('data-temp-role', 'true');
+                        editRoleId.insertBefore(opt, editRoleId.firstChild);
+                    }
+                    editRoleId.value = roleId;
+                }
                 if (editBranchId) editBranchId.value = branchId;
                 if (editIsActive) editIsActive.value = isActive ? 'true' : 'false';
                 if (editNewPassword) editNewPassword.value = '';

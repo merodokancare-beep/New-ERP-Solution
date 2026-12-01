@@ -30,6 +30,19 @@ public class ProfileController : Controller
         _env = env;
     }
 
+    private async Task<bool> IsCurrentUserSuperAdminAsync(User? currentUser)
+    {
+        if (User.IsInRole("SUPER_ADMIN")) return true;
+        if (currentUser == null) return false;
+        if (currentUser.Id == 1 || currentUser.Username.Equals("admin", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(currentUser.Role?.RoleName, "SUPER_ADMIN", StringComparison.OrdinalIgnoreCase)) return true;
+        if (currentUser.RoleId > 0)
+        {
+            return await _db.Roles.AsNoTracking().AnyAsync(r => r.Id == currentUser.RoleId && r.RoleName == "SUPER_ADMIN");
+        }
+        return false;
+    }
+
     [HttpGet]
     public async Task<IActionResult> Index()
     {
@@ -48,8 +61,7 @@ public class ProfileController : Controller
             .AsNoTracking()
             .ToListAsync();
 
-        var isMasterAdmin = currentUser.Username.Equals("admin", StringComparison.OrdinalIgnoreCase) 
-                         || (currentUser.CompanyId == 1 && (currentUser.Role?.RoleName == "SUPER_ADMIN" || currentUser.Id == 1));
+        var isMasterAdmin = await IsCurrentUserSuperAdminAsync(currentUser);
 
         // Ensure the global Master ERP Owner is present when inspecting other organizations
         if (isMasterAdmin && !organizationUsers.Any(u => u.Username.Equals(currentUser.Username, StringComparison.OrdinalIgnoreCase)))
@@ -60,10 +72,13 @@ public class ProfileController : Controller
         var rolesQuery = _db.Roles.AsNoTracking();
         if (!isMasterAdmin)
         {
-            // Organization admins cannot assign global SUPER_ADMIN role to their team
+            // Non-SuperAdmin organization admins cannot assign SUPER_ADMIN to new users
             rolesQuery = rolesQuery.Where(r => r.RoleName != "SUPER_ADMIN");
         }
-        var roles = await rolesQuery.OrderBy(r => r.RoleName).ToListAsync();
+        var roles = await rolesQuery
+            .OrderByDescending(r => r.RoleName == "SUPER_ADMIN")
+            .ThenBy(r => r.RoleName)
+            .ToListAsync();
 
         var vm = new ProfileViewModel
         {
@@ -315,8 +330,7 @@ public class ProfileController : Controller
     {
         var currentCompany = await _companyContext.GetCurrentCompanyAsync();
         var currentUser = await _companyContext.GetCurrentUserAsync();
-        var isMasterAdmin = currentUser.Username.Equals("admin", StringComparison.OrdinalIgnoreCase) 
-                         || (currentUser.CompanyId == 1 && (currentUser.Role?.RoleName == "SUPER_ADMIN" || currentUser.Id == 1));
+        var isMasterAdmin = await IsCurrentUserSuperAdminAsync(currentUser);
 
         // Query with IgnoreQueryFilters so the global owner can be edited from any company workspace
         var user = await _db.Users.IgnoreQueryFilters()
@@ -340,14 +354,39 @@ public class ProfileController : Controller
             return Redirect("/Profile#team");
         }
 
-        // Prevent organization admins from assigning the platform SUPER_ADMIN role
-        if (!isMasterAdmin && roleId > 0)
+        var targetUserIsSuperAdmin = user.Id == 1
+            || user.Username.Equals("admin", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(user.Role?.RoleName, "SUPER_ADMIN", StringComparison.OrdinalIgnoreCase);
+
+        var requestedRole = roleId > 0 ? await _db.Roles.AsNoTracking().FirstOrDefaultAsync(r => r.Id == roleId) : null;
+
+        // Prevent non-SuperAdmin users from modifying or downgrading a SUPER_ADMIN account, or granting SUPER_ADMIN
+        if (!isMasterAdmin)
         {
-            var targetRole = await _db.Roles.FirstOrDefaultAsync(r => r.Id == roleId);
-            if (targetRole != null && targetRole.RoleName == "SUPER_ADMIN")
+            if (targetUserIsSuperAdmin)
             {
-                TempData["ErrorMessage"] = "Unauthorized: Only the Master ERP Platform Owner can grant SUPER_ADMIN privileges.";
+                TempData["ErrorMessage"] = "Unauthorized: Only a SUPER_ADMIN can edit a SUPER_ADMIN account.";
                 return Redirect("/Profile#team");
+            }
+            if (requestedRole != null && requestedRole.RoleName == "SUPER_ADMIN")
+            {
+                TempData["ErrorMessage"] = "Unauthorized: Only a SUPER_ADMIN can grant SUPER_ADMIN privileges.";
+                return Redirect("/Profile#team");
+            }
+        }
+
+        // Guard against accidentally downgrading the last active SUPER_ADMIN
+        if (targetUserIsSuperAdmin && requestedRole != null && requestedRole.RoleName != "SUPER_ADMIN")
+        {
+            var otherActiveSuperAdmins = await _db.Users.IgnoreQueryFilters()
+                .Include(u => u.Role)
+                .CountAsync(u => u.Id != user.Id && u.CompanyId == user.CompanyId && u.IsActive && u.Role != null && u.Role.RoleName == "SUPER_ADMIN");
+
+            if (otherActiveSuperAdmins == 0)
+            {
+                // Preserve SUPER_ADMIN role instead of locking the owner out of the ERP
+                roleId = user.RoleId;
+                TempData["WarningMessage"] = "SUPER_ADMIN role was preserved because this is the only active SUPER_ADMIN account for the organization.";
             }
         }
 
@@ -440,8 +479,7 @@ public class ProfileController : Controller
         }
 
         var currentUser = await _companyContext.GetCurrentUserAsync();
-        var isMasterAdmin = currentUser.Username.Equals("admin", StringComparison.OrdinalIgnoreCase) 
-                         || (currentUser.CompanyId == 1 && (currentUser.Role?.RoleName == "SUPER_ADMIN" || currentUser.Id == 1));
+        var isMasterAdmin = await IsCurrentUserSuperAdminAsync(currentUser);
 
         // Prevent organization admins from assigning the platform SUPER_ADMIN role
         if (!isMasterAdmin && roleId > 0)
