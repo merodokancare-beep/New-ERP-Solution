@@ -916,13 +916,15 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-bold" style="font-size: 12px;">Project Division <span class="text-danger">*</span></label>
-                            <input type="text" name="division" class="form-control" list="divisionSuggestions" placeholder="e.g. HARDWARE DIVISION" value="HARDWARE DIVISION" required />
-                            <datalist id="divisionSuggestions">
+                            <select name="division" id="createDivisionSelect" class="form-select" required onchange="toggleCustomDivision('create')">
+                                <option value="">-- Select Project Division --</option>
                                 @foreach (var div in divisions)
                                 {
-                                    <option value="@div" />
+                                    <option value="@div" selected="@(div == "HARDWARE DIVISION")">@div</option>
                                 }
-                            </datalist>
+                                <option value="__CUSTOM__">+ Add Custom Division...</option>
+                            </select>
+                            <input type="text" id="createDivisionCustom" class="form-control mt-2 d-none" placeholder="Enter custom division name (e.g. TELECOM DIVISION)" />
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-bold" style="font-size: 12px;">Project Type <span class="text-danger">*</span></label>
@@ -1060,11 +1062,35 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-bold" style="font-size: 12px;">Division <span class="text-danger">*</span></label>
-                            <input type="text" name="division" id="editDivision" class="form-control" list="divisionSuggestions" required />
+                            <select name="division" id="editDivision" class="form-select" required onchange="toggleCustomDivision('edit')">
+                                <option value="">-- Select Project Division --</option>
+                                @foreach (var div in divisions)
+                                {
+                                    <option value="@div">@div</option>
+                                }
+                                <option value="__CUSTOM__">+ Add Custom Division...</option>
+                            </select>
+                            <input type="text" id="editDivisionCustom" class="form-control mt-2 d-none" placeholder="Enter custom division name" />
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-bold" style="font-size: 12px;">Project Type <span class="text-danger">*</span></label>
-                            <input type="text" name="projectType" id="editProjectType" class="form-control" required />
+                            <select name="projectType" id="editProjectType" class="form-select" required>
+                                @if (projectTypes.Any())
+                                {
+                                    @foreach (var pt in projectTypes)
+                                    {
+                                        <option value="@pt.Name">@pt.Name</option>
+                                    }
+                                }
+                                else
+                                {
+                                    <option value="Government">Government</option>
+                                    <option value="Standard Turnkey">Standard Turnkey</option>
+                                    <option value="Annual Maintenance Contract (AMC)">Annual Maintenance Contract (AMC)</option>
+                                    <option value="Supply & Installation">Supply &amp; Installation</option>
+                                    <option value="Consulting & Advisory">Consulting &amp; Advisory</option>
+                                }
+                            </select>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-bold" style="font-size: 12px;">Project Incharge / Manager</label>
@@ -1560,6 +1586,41 @@
         }
     }
 
+    // Division Dropdown: Toggle Custom Division Input
+    function toggleCustomDivision(mode) {
+        const selectEl = document.getElementById(mode === "create" ? "createDivisionSelect" : "editDivision");
+        const customEl = document.getElementById(mode === "create" ? "createDivisionCustom" : "editDivisionCustom");
+        if (!selectEl || !customEl) return;
+
+        if (selectEl.value === "__CUSTOM__") {
+            customEl.classList.remove("d-none");
+            customEl.setAttribute("name", "division");
+            customEl.setAttribute("required", "required");
+            selectEl.removeAttribute("name");
+            customEl.focus();
+        } else {
+            customEl.classList.add("d-none");
+            customEl.value = "";
+            customEl.removeAttribute("name");
+            customEl.removeAttribute("required");
+            selectEl.setAttribute("name", "division");
+        }
+    }
+
+    function ensureSelectOption(selectEl, value) {
+        if (!selectEl || !value) return;
+        const exists = Array.from(selectEl.options).some(opt => opt.value === value);
+        if (!exists) {
+            const opt = document.createElement("option");
+            opt.value = value;
+            opt.textContent = value;
+            const customOpt = Array.from(selectEl.options).find(o => o.value === "__CUSTOM__");
+            if (customOpt) selectEl.insertBefore(opt, customOpt);
+            else selectEl.appendChild(opt);
+        }
+        selectEl.value = value;
+    }
+
     // Modal Handlers: Open Edit Modal
     function openEditModal(projectId) {
         const item = document.querySelector(`.project-row-item[data-project-id="${projectId}"]`);
@@ -1569,8 +1630,14 @@
         document.getElementById("editProjectCode").value = item.dataset.projectCode || "";
         document.getElementById("editProjectName").value = item.dataset.projectName || "";
         document.getElementById("editClientId").value = item.dataset.clientId || "";
-        document.getElementById("editDivision").value = item.dataset.division || "";
-        document.getElementById("editProjectType").value = item.dataset.projectType || "";
+
+        const editDivSelect = document.getElementById("editDivision");
+        ensureSelectOption(editDivSelect, item.dataset.division || "");
+        toggleCustomDivision("edit");
+
+        const editTypeSelect = document.getElementById("editProjectType");
+        ensureSelectOption(editTypeSelect, item.dataset.projectType || "");
+
         document.getElementById("editManagerId").value = item.dataset.managerId || "";
         document.getElementById("editContractValue").value = item.dataset.contractValue || "0";
         document.getElementById("editStartDate").value = item.dataset.startDate || "";
