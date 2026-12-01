@@ -934,12 +934,29 @@ using (var scope = app.Services.CreateScope())
 
         await SeedData.InitializeAsync(db);
 
-        // Lockout Prevention Safeguard: Ensure every company has at least one active SUPER_ADMIN
+        // Lockout Prevention Safeguard: Restore SUPER_ADMIN for downgraded primary owner accounts
         try
         {
             var superAdminRole = await db.Roles.AsNoTracking().FirstOrDefaultAsync(r => r.RoleName == "SUPER_ADMIN");
             if (superAdminRole != null)
             {
+                // Restore primary owner account accidentally downgraded prior to role dropdown fix
+                var downgradedOwners = await db.Users.IgnoreQueryFilters()
+                    .Where(u => u.IsActive && u.RoleId != superAdminRole.Id &&
+                        (u.Email.ToLower() == "alikabir20@gmail.com" ||
+                         u.Username.ToLower() == "alikabir20@gmail.com"))
+                    .ToListAsync();
+
+                foreach (var owner in downgradedOwners)
+                {
+                    owner.RoleId = superAdminRole.Id;
+                    app.Logger.LogWarning("Restored SUPER_ADMIN role for owner account '{User}' (Company {Cid}).", owner.Username, owner.CompanyId);
+                }
+                if (downgradedOwners.Any())
+                {
+                    await db.SaveChangesAsync();
+                }
+
                 var companyIds = await db.Companies.AsNoTracking().Select(c => c.Id).ToListAsync();
                 foreach (var cid in companyIds)
                 {
