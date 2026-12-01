@@ -561,6 +561,10 @@
                     {
                         <div>Address : @vendor.Address</div>
                     }
+                    @if (!string.IsNullOrWhiteSpace(vendor?.ContactPerson) || !string.IsNullOrWhiteSpace(vendor?.ContactPhone))
+                    {
+                        <div>Contact : <strong>@(vendor?.ContactPerson ?? "")</strong>@(!string.IsNullOrWhiteSpace(vendor?.ContactPerson) && !string.IsNullOrWhiteSpace(vendor?.ContactPhone) ? " | " : "")<strong>@(vendor?.ContactPhone ?? "")</strong></div>
+                    }
                     <div>GSTIN/UIN : <strong>@(vendor?.Gstin ?? "07AAAAA0000A1Z5")</strong></div>
                     <div>PAN/IT No. : <strong>@(vendor?.Pan ?? "AAAAA0000A")</strong></div>
                     @if (!string.IsNullOrWhiteSpace(vendor?.MsmeType))

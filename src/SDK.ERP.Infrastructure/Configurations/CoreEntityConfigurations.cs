@@ -210,6 +210,14 @@ public class VendorConfiguration : IEntityTypeConfiguration<Vendor>
 
         builder.Property(e => e.Address).HasMaxLength(500);
 
+        builder.Property(e => e.ContactPerson).HasMaxLength(150);
+
+        builder.Property(e => e.ContactPhone).HasMaxLength(50);
+
+        builder.Property(e => e.Email).HasMaxLength(150);
+
+        builder.Property(e => e.ContactDetails).HasMaxLength(500);
+
         builder.Property(e => e.MsmeType).HasMaxLength(50);
 
         builder.Property(e => e.IfscCode).HasMaxLength(30);

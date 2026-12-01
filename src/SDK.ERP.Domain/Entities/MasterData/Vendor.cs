@@ -15,6 +15,10 @@ public class Vendor : ITenantEntity
     public string? Gstin { get; set; }
     public string? Pan { get; set; } = string.Empty;
     public string? Address { get; set; }
+    public string? ContactPerson { get; set; }
+    public string? ContactPhone { get; set; }
+    public string? Email { get; set; }
+    public string? ContactDetails { get; set; }
     public string? MsmeType { get; set; }
     public string? BankName { get; set; }
     public string? BankAccountNo { get; set; }

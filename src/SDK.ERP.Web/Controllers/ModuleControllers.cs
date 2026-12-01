@@ -125,6 +125,22 @@ public class MastersController : Controller
 
                         ALTER TABLE [master].[vendors] ADD [Address] NVARCHAR(MAX) NULL;
 
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'ContactPerson')
+
+                        ALTER TABLE [master].[vendors] ADD [ContactPerson] NVARCHAR(150) NULL;
+
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'ContactPhone')
+
+                        ALTER TABLE [master].[vendors] ADD [ContactPhone] NVARCHAR(50) NULL;
+
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'Email')
+
+                        ALTER TABLE [master].[vendors] ADD [Email] NVARCHAR(150) NULL;
+
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'ContactDetails')
+
+                        ALTER TABLE [master].[vendors] ADD [ContactDetails] NVARCHAR(500) NULL;
+
                     UPDATE [master].[vendors] SET [VendorCategory] = 'GENERAL' WHERE [VendorCategory] IS NULL;
 
                     UPDATE [master].[vendors] SET [Pan] = '' WHERE [Pan] IS NULL;
@@ -1247,7 +1263,15 @@ public class MastersController : Controller
 
         string? stateName,
 
-        string? address = null)
+        string? address = null,
+
+        string? contactPerson = null,
+
+        string? contactPhone = null,
+
+        string? email = null,
+
+        string? contactDetails = null)
 
     {
 
@@ -1295,9 +1319,17 @@ public class MastersController : Controller
 
             Address = string.IsNullOrWhiteSpace(address) ? null : address.Trim(),
 
+            ContactPerson = string.IsNullOrWhiteSpace(contactPerson) ? null : contactPerson.Trim(),
+
+            ContactPhone = string.IsNullOrWhiteSpace(contactPhone) ? null : contactPhone.Trim(),
+
+            Email = string.IsNullOrWhiteSpace(email) ? null : email.Trim(),
+
+            ContactDetails = string.IsNullOrWhiteSpace(contactDetails) ? null : contactDetails.Trim(),
+
             MsmeType = msmeType,
 
-            VendorCategory = string.IsNullOrWhiteSpace(vendorCategory) ? "GENERAL" : vendorCategory,
+            VendorCategory = string.IsNullOrWhiteSpace(vendorCategory) ? "GENERAL" : vendorCategory.Trim().ToUpper(),
 
             StateCode = string.IsNullOrWhiteSpace(stCode) ? null : stCode,
 
@@ -1600,7 +1632,7 @@ public class MastersController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> EditVendor(long id, string vendorName, string? gstin, string? pan, string? msmeType, string? vendorCategory, int paymentTermsDays, string? stateCode = null, string? stateName = null, string? vendorCode = null, string? address = null)
+    public async Task<IActionResult> EditVendor(long id, string vendorName, string? gstin, string? pan, string? msmeType, string? vendorCategory, int paymentTermsDays, string? stateCode = null, string? stateName = null, string? vendorCode = null, string? address = null, string? contactPerson = null, string? contactPhone = null, string? email = null, string? contactDetails = null)
     {
         var vendor = await _db.Vendors.FindAsync(id);
         if (vendor == null) return NotFound();
@@ -1615,9 +1647,17 @@ public class MastersController : Controller
 
         vendor.Address = string.IsNullOrWhiteSpace(address) ? null : address.Trim();
 
+        vendor.ContactPerson = string.IsNullOrWhiteSpace(contactPerson) ? null : contactPerson.Trim();
+
+        vendor.ContactPhone = string.IsNullOrWhiteSpace(contactPhone) ? null : contactPhone.Trim();
+
+        vendor.Email = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
+
+        vendor.ContactDetails = string.IsNullOrWhiteSpace(contactDetails) ? null : contactDetails.Trim();
+
         vendor.MsmeType = msmeType;
 
-        vendor.VendorCategory = string.IsNullOrWhiteSpace(vendorCategory) ? "GENERAL" : vendorCategory;
+        vendor.VendorCategory = string.IsNullOrWhiteSpace(vendorCategory) ? "GENERAL" : vendorCategory.Trim().ToUpper();
 
         vendor.PaymentTermsDays = paymentTermsDays > 0 ? paymentTermsDays : 30;
 
@@ -1629,7 +1669,7 @@ public class MastersController : Controller
 
         TempData["SuccessMessage"] = $"Vendor {vendor.VendorName} ({vendor.VendorCode}) updated successfully!";
 
-        return RedirectToAction(nameof(Index));
+        return RedirectToAction(nameof(Index), new { tab = "vendors" });
 
     }
 

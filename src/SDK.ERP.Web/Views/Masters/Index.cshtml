@@ -26,6 +26,25 @@
 
     var currentCompany = Model?.CurrentCompany;
 
+    var standardVendorCategories = new List<(string Code, string Label)>
+    {
+        ("HARDWARE", "Hardware & Equipment"),
+        ("TRANSPORT", "Transport & Logistics"),
+        ("IT_SOFTWARE", "IT, Software & Networking"),
+        ("SERVICES", "Services & Subcontractors"),
+        ("ELECTRICAL", "Electrical & Power Systems"),
+        ("CIVIL_INFRA", "Civil, Construction & Infrastructure"),
+        ("GENERAL", "General Consumables"),
+        ("OFFICE_SUPPLIES", "Stationery & Office Supplies"),
+        ("OEM_MANUFACTURER", "OEM / Manufacturer"),
+        ("AMC_MAINTENANCE", "AMC & Maintenance"),
+        ("RENTAL_LEASING", "Vehicle / Equipment Rental & Leasing"),
+        ("CONSULTING", "Consulting & Professional Services"),
+        ("COURIER_FREIGHT", "Courier & Freight Forwarding"),
+        ("UTILITIES_TELECOM", "Utilities & Telecom")
+    };
+    var vendorCategoryLabels = standardVendorCategories.ToDictionary(x => x.Code, x => x.Label, StringComparer.OrdinalIgnoreCase);
+
 }
 
 <div class="d-flex align-items-center justify-content-between mb-4">
@@ -569,9 +588,11 @@
 
                                 <th class="ps-4">Vendor Code</th>
 
-                                <th>Vendor Name</th>
+                                <th>Vendor Name &amp; Address</th>
 
                                 <th>Category</th>
+
+                                <th>Contact Details</th>
 
                                 <th>GSTIN</th>
 
@@ -597,6 +618,9 @@
 
                                 {
 
+                                    var catCode = v.VendorCategory ?? "GENERAL";
+                                    var catLabel = vendorCategoryLabels.TryGetValue(catCode, out var mappedLabel) ? mappedLabel : catCode;
+
                                     <tr>
 
                                         <td class="ps-4 fw-bold text-primary">@v.VendorCode</td>
@@ -605,13 +629,36 @@
                                             <strong>@v.VendorName</strong>
                                             @if (!string.IsNullOrEmpty(v.Address))
                                             {
-                                                <div class="text-muted" style="font-size: 11.5px; max-width: 280px; white-space: normal; line-height: 1.35;">
+                                                <div class="text-muted" style="font-size: 11.5px; max-width: 260px; white-space: normal; line-height: 1.35;">
                                                     <i class="fa-solid fa-location-dot me-1 text-danger"></i>@v.Address
                                                 </div>
                                             }
                                         </td>
 
-                                        <td><span class="badge bg-light text-dark border">@v.VendorCategory</span></td>
+                                        <td><span class="badge bg-light text-dark border">@catLabel</span></td>
+
+                                        <td style="font-size: 12px; max-width: 220px;">
+                                            @if (!string.IsNullOrWhiteSpace(v.ContactPerson))
+                                            {
+                                                <div class="fw-semibold text-dark"><i class="fa-solid fa-user me-1 text-primary"></i>@v.ContactPerson</div>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(v.ContactPhone))
+                                            {
+                                                <div><i class="fa-solid fa-phone me-1 text-success"></i>@v.ContactPhone</div>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(v.Email))
+                                            {
+                                                <div class="text-muted text-truncate" title="@v.Email"><i class="fa-solid fa-envelope me-1 text-secondary"></i>@v.Email</div>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(v.ContactDetails))
+                                            {
+                                                <div class="text-muted" style="font-size: 11px; white-space: normal;">@v.ContactDetails</div>
+                                            }
+                                            @if (string.IsNullOrWhiteSpace(v.ContactPerson) && string.IsNullOrWhiteSpace(v.ContactPhone) && string.IsNullOrWhiteSpace(v.Email) && string.IsNullOrWhiteSpace(v.ContactDetails))
+                                            {
+                                                <span class="text-muted">--</span>
+                                            }
+                                        </td>
 
                                         <td><code>@(v.Gstin ?? "N/A")</code></td>
 
@@ -673,7 +720,7 @@
 
                                 <tr>
 
-                                    <td colspan="7" class="text-center py-5">
+                                    <td colspan="9" class="text-center py-5">
 
                                         <i class="fa-solid fa-truck-field mb-3" style="font-size: 40px; color: #CBD5E1;"></i>
 
@@ -770,15 +817,22 @@
 
                                                                 <label class="form-label fw-semibold" style="font-size: 12.5px;">Category</label>
 
-                                                                <select name="vendorCategory" class="form-select">
-
-                                                                    <option value="HARDWARE" selected="@(v.VendorCategory == "HARDWARE")">Hardware &amp; Equipment</option>
-
-                                                                    <option value="SERVICES" selected="@(v.VendorCategory == "SERVICES")">Services &amp; Subcontractors</option>
-
-                                                                    <option value="GENERAL" selected="@(v.VendorCategory == "GENERAL")">General Consumables</option>
-
+                                                                <select name="vendorCategory" class="form-select" onchange="window.toggleCustomVendorCategory(this, 'editVendorCustomCat_@v.Id')">
+                                                                    @{
+                                                                        var curCat = v.VendorCategory ?? "GENERAL";
+                                                                        var isStandardCat = standardVendorCategories.Any(c => c.Code.Equals(curCat, StringComparison.OrdinalIgnoreCase));
+                                                                    }
+                                                                    @foreach (var cat in standardVendorCategories)
+                                                                    {
+                                                                        <option value="@cat.Code" selected="@(curCat.Equals(cat.Code, StringComparison.OrdinalIgnoreCase))">@cat.Label</option>
+                                                                    }
+                                                                    @if (!isStandardCat && !string.IsNullOrWhiteSpace(curCat))
+                                                                    {
+                                                                        <option value="@curCat" selected>@curCat</option>
+                                                                    }
+                                                                    <option value="__CUSTOM__">+ Add Custom Category...</option>
                                                                 </select>
+                                                                <input type="text" id="editVendorCustomCat_@v.Id" class="form-control mt-2 d-none" placeholder="Enter custom vendor category" />
 
                                                             </div>
 
@@ -798,6 +852,26 @@
 
                                                                 </select>
 
+                                                            </div>
+
+                                                            <div class="col-md-4">
+                                                                <label class="form-label fw-semibold" style="font-size: 12.5px;">Contact Person Name</label>
+                                                                <input type="text" name="contactPerson" class="form-control" value="@v.ContactPerson" placeholder="e.g. Rajesh Sharma" />
+                                                            </div>
+
+                                                            <div class="col-md-4">
+                                                                <label class="form-label fw-semibold" style="font-size: 12.5px;">Contact No. / Mobile</label>
+                                                                <input type="text" name="contactPhone" class="form-control" value="@v.ContactPhone" placeholder="e.g. +91 98765 43210" />
+                                                            </div>
+
+                                                            <div class="col-md-4">
+                                                                <label class="form-label fw-semibold" style="font-size: 12.5px;">Email Address</label>
+                                                                <input type="email" name="email" class="form-control" value="@v.Email" placeholder="e.g. accounts@vendor.com" />
+                                                            </div>
+
+                                                            <div class="col-12">
+                                                                <label class="form-label fw-semibold" style="font-size: 12.5px;">Additional Contact Details / Notes</label>
+                                                                <input type="text" name="contactDetails" class="form-control" value="@v.ContactDetails" placeholder="e.g. Alternate Phone, Designation, Dispatch / Accounts Desk Details" />
                                                             </div>
 
                                                             <div class="col-md-6">
@@ -3114,15 +3188,14 @@
 
                             <label class="form-label fw-semibold" style="font-size: 12.5px;">Category</label>
 
-                            <select name="vendorCategory" id="createVendorCategory" class="form-select">
-
-                                <option value="HARDWARE" selected>Hardware &amp; Equipment</option>
-
-                                <option value="SERVICES">Services &amp; Subcontractors</option>
-
-                                <option value="GENERAL">General Consumables</option>
-
+                            <select name="vendorCategory" id="createVendorCategory" class="form-select" onchange="window.toggleCustomVendorCategory(this, 'createVendorCustomCat')">
+                                @foreach (var cat in standardVendorCategories)
+                                {
+                                    <option value="@cat.Code" selected="@(cat.Code == "HARDWARE")">@cat.Label</option>
+                                }
+                                <option value="__CUSTOM__">+ Add Custom Category...</option>
                             </select>
+                            <input type="text" id="createVendorCustomCat" class="form-control mt-2 d-none" placeholder="Enter custom vendor category (e.g. PACKAGING)" />
 
                         </div>
 
@@ -3142,6 +3215,26 @@
 
                             </select>
 
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" style="font-size: 12.5px;">Contact Person Name</label>
+                            <input type="text" name="contactPerson" id="createVendorContactPerson" class="form-control" placeholder="e.g. Rajesh Sharma" />
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" style="font-size: 12.5px;">Contact No. / Mobile</label>
+                            <input type="text" name="contactPhone" id="createVendorContactPhone" class="form-control" placeholder="e.g. +91 98765 43210" />
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" style="font-size: 12.5px;">Email Address</label>
+                            <input type="email" name="email" id="createVendorEmail" class="form-control" placeholder="e.g. accounts@vendor.com" />
+                        </div>
+
+                        <div class="col-12">
+                            <label class="form-label fw-semibold" style="font-size: 12.5px;">Additional Contact Details / Notes</label>
+                            <input type="text" name="contactDetails" id="createVendorContactDetails" class="form-control" placeholder="e.g. Alternate Phone, Designation, Dispatch / Accounts Desk Details" />
                         </div>
 
                         <div class="col-md-6">
@@ -3452,9 +3545,9 @@ else
 
             const addrEl = targetType === 'vendor' ? document.getElementById('createVendorAddress') : document.getElementById('createClientAddress');
 
-            const contactEl = targetType === 'client' ? document.getElementById('createClientContactPerson') : null;
+            const contactEl = targetType === 'vendor' ? document.getElementById('createVendorContactPerson') : document.getElementById('createClientContactPerson');
 
-            const phoneEl = targetType === 'client' ? document.getElementById('createClientPhone') : null;
+            const phoneEl = targetType === 'vendor' ? document.getElementById('createVendorContactPhone') : document.getElementById('createClientPhone');
 
             const stateCodeEl = document.getElementById(targetType === 'vendor' ? 'createVendorStateCode' : 'createClientStateCode');
 
@@ -3941,6 +4034,25 @@ else
                 modal.show();
             });
         });
+
+        // Vendor Category: Toggle Custom Category Input
+        window.toggleCustomVendorCategory = function (selectEl, customInputId) {
+            const customEl = document.getElementById(customInputId);
+            if (!selectEl || !customEl) return;
+            if (selectEl.value === '__CUSTOM__') {
+                customEl.classList.remove('d-none');
+                customEl.setAttribute('name', 'vendorCategory');
+                customEl.setAttribute('required', 'required');
+                selectEl.removeAttribute('name');
+                customEl.focus();
+            } else {
+                customEl.classList.add('d-none');
+                customEl.value = '';
+                customEl.removeAttribute('name');
+                customEl.removeAttribute('required');
+                selectEl.setAttribute('name', 'vendorCategory');
+            }
+        };
 
         function updateGlobalAddButton(targetId) {
 
