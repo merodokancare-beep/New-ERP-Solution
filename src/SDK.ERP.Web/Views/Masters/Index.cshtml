@@ -22,6 +22,10 @@
 
     var states = Model?.States ?? new();
 
+    var bankAccounts = Model?.BankAccounts ?? new();
+
+    var currentCompany = Model?.CurrentCompany;
+
 }
 
 <div class="d-flex align-items-center justify-content-between mb-4">
@@ -55,6 +59,22 @@
         <i class="fa-solid fa-circle-check fs-5 me-2"></i>
 
         <div>@Html.Raw(TempData["SuccessMessage"])</div>
+
+        <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
+
+    </div>
+
+}
+
+@if (TempData["ErrorMessage"] != null)
+
+{
+
+    <div class="alert alert-danger alert-dismissible fade show d-flex align-items-center mb-4 shadow-sm" role="alert">
+
+        <i class="fa-solid fa-triangle-exclamation fs-5 me-2"></i>
+
+        <div>@Html.Raw(TempData["ErrorMessage"])</div>
 
         <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
 
@@ -141,6 +161,16 @@
         <button class="nav-link fw-semibold" id="states-tab" data-bs-toggle="pill" data-bs-target="#states" type="button" role="tab">
 
             <i class="fa-solid fa-map-location-dot me-2"></i>State Master (@states.Count)
+
+        </button>
+
+    </li>
+
+    <li class="nav-item" role="presentation">
+
+        <button class="nav-link fw-semibold" id="bankaccounts-tab" data-bs-toggle="pill" data-bs-target="#bankaccounts" type="button" role="tab">
+
+            <i class="fa-solid fa-building-columns me-2"></i>Disbursing Bank Accounts (@bankAccounts.Count)
 
         </button>
 
@@ -1762,6 +1792,330 @@
 
     </div>
 
+    <!-- 9. Disbursing / Company Bank Accounts Master Tab -->
+
+    <div class="tab-pane fade" id="bankaccounts" role="tabpanel">
+
+        <div class="erp-card">
+
+            <div class="erp-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+
+                <div>
+
+                    <h5 class="erp-card-title mb-0"><i class="fa-solid fa-building-columns me-2"></i>Disbursing / Company Bank Account Master</h5>
+
+                    <small class="text-muted">Manage corporate bank accounts used for Vendor PO Payments, Direct Payments, Receipts &amp; Petty Cash Withdrawals</small>
+
+                </div>
+
+                <div class="d-flex flex-wrap gap-2">
+
+                    @if (currentCompany != null && !string.IsNullOrWhiteSpace(currentCompany.BankName) && !string.IsNullOrWhiteSpace(currentCompany.BankAccountNumber))
+
+                    {
+
+                        <form method="post" asp-controller="Masters" asp-action="SyncCompanyProfileBank" class="d-inline">
+
+                            @Html.AntiForgeryToken()
+
+                            <button type="submit" class="btn btn-sm btn-outline-success" title="Import or update bank details from Company Profile">
+
+                                <i class="fa-solid fa-arrows-rotate me-1"></i> Sync from Company Profile
+
+                            </button>
+
+                        </form>
+
+                    }
+
+                    <a asp-controller="Profile" asp-action="Index" class="btn btn-sm btn-outline-secondary">
+
+                        <i class="fa-solid fa-building me-1"></i> Company Profile
+
+                    </a>
+
+                    <button class="btn btn-sm btn-primary" style="background: var(--erp-primary); border-color: var(--erp-primary);" data-bs-toggle="modal" data-bs-target="#createBankAccountModal">
+
+                        <i class="fa-solid fa-plus me-1"></i> Add Bank Account
+
+                    </button>
+
+                </div>
+
+            </div>
+
+            @if (currentCompany != null && !string.IsNullOrWhiteSpace(currentCompany.BankName) && !string.IsNullOrWhiteSpace(currentCompany.BankAccountNumber))
+
+            {
+
+                <div class="px-4 py-2 bg-primary-subtle border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2" style="font-size: 12.5px;">
+
+                    <div>
+
+                        <i class="fa-solid fa-shield-halved text-primary me-2"></i>
+
+                        <strong>Company Profile Primary Bank:</strong>
+
+                        <span class="ms-1">@currentCompany.BankName</span>
+
+                        &bull; A/c <code>@currentCompany.BankAccountNumber</code>
+
+                        @if (!string.IsNullOrWhiteSpace(currentCompany.BankIfsc))
+
+                        {
+
+                            <span>&bull; IFSC <code>@currentCompany.BankIfsc</code></span>
+
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(currentCompany.BankBranch))
+
+                        {
+
+                            <span class="text-muted">(@currentCompany.BankBranch)</span>
+
+                        }
+
+                    </div>
+
+                    <span class="badge bg-primary">Auto-Synced with Company Profile</span>
+
+                </div>
+
+            }
+
+            else
+
+            {
+
+                <div class="px-4 py-2 bg-warning-subtle border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2" style="font-size: 12.5px;">
+
+                    <div>
+
+                        <i class="fa-solid fa-circle-info text-warning me-2"></i>
+
+                        No primary bank is set in Company Profile yet. Add a bank account below (check <em>Set as Primary Company Bank</em>) or update your <a asp-controller="Profile" asp-action="Index" class="fw-semibold text-decoration-underline">Company Profile</a>.
+
+                    </div>
+
+                </div>
+
+            }
+
+            <div class="erp-card-body p-0">
+
+                <div class="table-responsive">
+
+                    <table class="table table-hover align-middle mb-0">
+
+                        <thead class="table-light">
+
+                            <tr style="font-size: 12px; text-transform: uppercase;">
+
+                                <th class="ps-4">Bank Name &amp; Branch</th>
+
+                                <th>Account Number</th>
+
+                                <th>IFSC Code</th>
+
+                                <th>Account Type</th>
+
+                                <th class="text-end">Book Balance (&#8377;)</th>
+
+                                <th class="text-center">Status</th>
+
+                                <th class="text-end pe-4">Actions</th>
+
+                            </tr>
+
+                        </thead>
+
+                        <tbody>
+
+                            @if (bankAccounts.Any())
+
+                            {
+
+                                foreach (var b in bankAccounts)
+
+                                {
+
+                                    bool isPrimary = currentCompany != null &&
+
+                                        !string.IsNullOrWhiteSpace(currentCompany.BankAccountNumber) &&
+
+                                        currentCompany.BankAccountNumber.Trim().Equals(b.AccountNumber.Trim(), StringComparison.OrdinalIgnoreCase);
+
+                                    <tr style="font-size: 13.5px;">
+
+                                        <td class="ps-4">
+
+                                            <div class="fw-bold text-dark d-flex align-items-center gap-2">
+
+                                                <span><i class="fa-solid fa-landmark text-primary me-1"></i> @b.BankName</span>
+
+                                                @if (isPrimary)
+
+                                                {
+
+                                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 10.5px;">
+
+                                                        <i class="fa-solid fa-star me-1"></i>Company Primary
+
+                                                    </span>
+
+                                                }
+
+                                            </div>
+
+                                            @if (!string.IsNullOrWhiteSpace(b.BranchName))
+
+                                            {
+
+                                                <div class="text-muted" style="font-size: 12px;">@b.BranchName</div>
+
+                                            }
+
+                                        </td>
+
+                                        <td><code class="fw-bold">@b.AccountNumber</code></td>
+
+                                        <td><code>@(string.IsNullOrWhiteSpace(b.IfscCode) ? "N/A" : b.IfscCode)</code></td>
+
+                                        <td><span class="badge bg-light text-dark border">@b.AccountType</span></td>
+
+                                        <td class="text-end fw-bold @(b.BookBalance >= 0 ? "text-success" : "text-danger")">&#8377; @b.BookBalance.ToString("N2")</td>
+
+                                        <td class="text-center">
+
+                                            <span class="badge @(b.IsActive ? "bg-success" : "bg-secondary")">@(b.IsActive ? "ACTIVE" : "INACTIVE")</span>
+
+                                        </td>
+
+                                        <td class="text-end pe-4">
+
+                                            <div class="btn-group btn-group-sm">
+
+                                                <button type="button" class="btn btn-outline-primary edit-bank-btn"
+
+                                                        title="Edit Bank Account"
+
+                                                        data-id="@b.Id"
+
+                                                        data-bankname="@b.BankName"
+
+                                                        data-branchname="@(b.BranchName ?? "")"
+
+                                                        data-accountnumber="@b.AccountNumber"
+
+                                                        data-ifsccode="@b.IfscCode"
+
+                                                        data-accounttype="@b.AccountType"
+
+                                                        data-bookbalance="@b.BookBalance.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)"
+
+                                                        data-isactive="@(b.IsActive ? "true" : "false")"
+
+                                                        data-isprimary="@(isPrimary ? "true" : "false")">
+
+                                                    <i class="fa-solid fa-pen-to-square"></i>
+
+                                                </button>
+
+                                                @if (!isPrimary)
+
+                                                {
+
+                                                    <form method="post" asp-controller="Masters" asp-action="SetPrimaryCompanyBank" class="d-inline">
+
+                                                        @Html.AntiForgeryToken()
+
+                                                        <input type="hidden" name="id" value="@b.Id" />
+
+                                                        <button type="submit" class="btn btn-outline-info" title="Set as Primary Company Bank (Company Profile &amp; Invoices)">
+
+                                                            <i class="fa-solid fa-star"></i>
+
+                                                        </button>
+
+                                                    </form>
+
+                                                }
+
+                                                <form method="post" asp-controller="Masters" asp-action="ToggleBankAccount" class="d-inline">
+
+                                                    @Html.AntiForgeryToken()
+
+                                                    <input type="hidden" name="id" value="@b.Id" />
+
+                                                    <button type="submit" class="btn @(b.IsActive ? "btn-outline-warning" : "btn-outline-success")" title="@(b.IsActive ? "Deactivate Bank Account" : "Activate Bank Account")">
+
+                                                        <i class="fa-solid @(b.IsActive ? "fa-ban" : "fa-circle-check")"></i>
+
+                                                    </button>
+
+                                                </form>
+
+                                                <button type="button" class="btn btn-outline-danger delete-bank-btn"
+
+                                                        title="Delete / Deactivate Bank Account"
+
+                                                        data-id="@b.Id"
+
+                                                        data-label="@b.BankName (A/c @b.AccountNumber)">
+
+                                                    <i class="fa-solid fa-trash-can"></i>
+
+                                                </button>
+
+                                            </div>
+
+                                        </td>
+
+                                    </tr>
+
+                                }
+
+                            }
+
+                            else
+
+                            {
+
+                                <tr>
+
+                                    <td colspan="7" class="text-center py-5 text-muted">
+
+                                        <i class="fa-solid fa-building-columns mb-2" style="font-size: 32px; color: #CBD5E1;"></i>
+
+                                        <h6 class="fw-bold text-secondary mb-1">No Disbursing Bank Accounts Configured</h6>
+
+                                        <p class="mb-3" style="font-size: 13px;">Add your Company Bank Accounts here so they automatically load across Procurement PO Payments, Direct Payments, Receipts, and Petty Cash.</p>
+
+                                        <button class="btn btn-sm btn-primary px-3" data-bs-toggle="modal" data-bs-target="#createBankAccountModal">
+
+                                            <i class="fa-solid fa-plus me-1"></i> Add Company Bank Account
+
+                                        </button>
+
+                                    </td>
+
+                                </tr>
+
+                            }
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
 </div>
 
 <!-- ========================================================================= -->
@@ -2320,6 +2674,176 @@
 
     </div>
 
+</div>
+
+<!-- ========================================================================= -->
+<!-- CREATE DISBURSING / COMPANY BANK ACCOUNT MODAL -->
+<!-- ========================================================================= -->
+<div class="modal fade" id="createBankAccountModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow">
+            <form method="post" asp-controller="Masters" asp-action="CreateBankAccount">
+                @Html.AntiForgeryToken()
+                <div class="modal-header bg-light">
+                    <h5 class="modal-title fw-bold" style="color: var(--erp-primary); font-size: 16px;">
+                        <i class="fa-solid fa-building-columns me-2"></i>Add Disbursing / Company Bank Account
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Bank Name <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control form-control-sm" name="bankName" placeholder="e.g. HDFC Bank Ltd / State Bank of India" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Branch Name</label>
+                            <input type="text" class="form-control form-control-sm" name="branchName" placeholder="e.g. Connaught Place Branch, New Delhi" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Account Number <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control form-control-sm fw-bold" name="accountNumber" placeholder="e.g. 50200084920194" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">IFSC Code <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control form-control-sm text-uppercase fw-bold" name="ifscCode" maxlength="11" placeholder="e.g. HDFC0000123" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Account Type</label>
+                            <select class="form-select form-select-sm" name="accountType">
+                                <option value="CURRENT" selected>Current Account (CURRENT)</option>
+                                <option value="SAVINGS">Savings Account (SAVINGS)</option>
+                                <option value="OVERDRAFT">Overdraft Account (OD)</option>
+                                <option value="CASH_CREDIT">Cash Credit (CC)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Opening / Current Book Balance (&#8377;)</label>
+                            <input type="number" step="0.01" class="form-control form-control-sm" name="bookBalance" value="0.00" placeholder="0.00" />
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check p-2 px-4 rounded bg-light border">
+                                <input class="form-check-input" type="checkbox" name="syncToCompanyProfile" value="true" id="createBankSyncProfile" />
+                                <label class="form-check-label fw-semibold" style="font-size: 13px;" for="createBankSyncProfile">
+                                    Also set as Primary Bank Account in Company Profile (prints on Invoices &amp; Quotations)
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-secondary btn-sm px-3" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm px-4" style="background: var(--erp-primary);">
+                        <i class="fa-solid fa-check me-1"></i> Save Bank Account
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- ========================================================================= -->
+<!-- EDIT DISBURSING / COMPANY BANK ACCOUNT MODAL -->
+<!-- ========================================================================= -->
+<div class="modal fade" id="editBankAccountModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow">
+            <form method="post" asp-controller="Masters" asp-action="UpdateBankAccount">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" id="editBankId" />
+                <div class="modal-header bg-light">
+                    <h5 class="modal-title fw-bold" style="color: var(--erp-primary); font-size: 16px;">
+                        <i class="fa-solid fa-pen-to-square me-2"></i>Edit Disbursing / Company Bank Account
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Bank Name <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control form-control-sm" name="bankName" id="editBankName" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Branch Name</label>
+                            <input type="text" class="form-control form-control-sm" name="branchName" id="editBankBranch" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Account Number <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control form-control-sm fw-bold" name="accountNumber" id="editBankAccountNumber" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">IFSC Code <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control form-control-sm text-uppercase fw-bold" name="ifscCode" id="editBankIfsc" maxlength="11" required />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Account Type</label>
+                            <select class="form-select form-select-sm" name="accountType" id="editBankAccountType">
+                                <option value="CURRENT">Current Account (CURRENT)</option>
+                                <option value="SAVINGS">Savings Account (SAVINGS)</option>
+                                <option value="OVERDRAFT">Overdraft Account (OD)</option>
+                                <option value="CASH_CREDIT">Cash Credit (CC)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Book Balance (&#8377;)</label>
+                            <input type="number" step="0.01" class="form-control form-control-sm" name="bookBalance" id="editBankBookBalance" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" style="font-size: 13px;">Status</label>
+                            <select class="form-select form-select-sm" name="isActive" id="editBankIsActive">
+                                <option value="true">Active (Available in Dropdowns)</option>
+                                <option value="false">Inactive (Hidden from Dropdowns)</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check p-2 px-4 rounded bg-light border">
+                                <input class="form-check-input" type="checkbox" name="syncToCompanyProfile" value="true" id="editBankSyncProfile" />
+                                <label class="form-check-label fw-semibold" style="font-size: 13px;" for="editBankSyncProfile">
+                                    Sync changes to Company Profile Primary Bank
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-secondary btn-sm px-3" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm px-4" style="background: var(--erp-primary);">
+                        <i class="fa-solid fa-floppy-disk me-1"></i> Update Bank Account
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- ========================================================================= -->
+<!-- DELETE DISBURSING / COMPANY BANK ACCOUNT MODAL -->
+<!-- ========================================================================= -->
+<div class="modal fade" id="deleteBankAccountModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <form method="post" asp-controller="Masters" asp-action="DeleteBankAccount">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" id="deleteBankId" />
+                <div class="modal-header bg-danger text-white">
+                    <h5 class="modal-title fw-bold" style="font-size: 15px;">
+                        <i class="fa-solid fa-triangle-exclamation me-2"></i>Confirm Bank Account Removal
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <p class="mb-1" id="deleteBankMessage" style="font-size: 14px;"></p>
+                    <p class="text-muted mb-0" style="font-size: 12.5px;">If this bank account already has linked payments, receipts, or withdrawals, it will be safely deactivated instead of deleted.</p>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-secondary btn-sm px-3" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-danger btn-sm px-4">
+                        <i class="fa-solid fa-trash-can me-1"></i> Confirm Delete
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>
 
 <!-- ========================================================================= -->
@@ -3302,6 +3826,8 @@ else
 
             '#states': { modal: '#createStateModal', label: 'Add State' },
 
+            '#bankaccounts': { modal: '#createBankAccountModal', label: 'Add Bank Account' },
+
             '#tax': { modal: '', label: 'Add Record', hide: true },
 
             '#coa': { modal: '', label: 'Add Record', hide: true }
@@ -3386,6 +3912,34 @@ else
 
             });
 
+        });
+
+        // Bank Accounts edit & delete modal bindings
+        document.querySelectorAll('.edit-bank-btn').forEach(btn => {
+            btn.addEventListener('click', function () {
+                document.getElementById('editBankId').value = this.getAttribute('data-id') || '';
+                document.getElementById('editBankName').value = this.getAttribute('data-bankname') || '';
+                document.getElementById('editBankBranch').value = this.getAttribute('data-branchname') || '';
+                document.getElementById('editBankAccountNumber').value = this.getAttribute('data-accountnumber') || '';
+                document.getElementById('editBankIfsc').value = this.getAttribute('data-ifsccode') || '';
+                document.getElementById('editBankAccountType').value = this.getAttribute('data-accounttype') || 'CURRENT';
+                document.getElementById('editBankBookBalance').value = this.getAttribute('data-bookbalance') || '0.00';
+                document.getElementById('editBankIsActive').value = this.getAttribute('data-isactive') || 'true';
+                document.getElementById('editBankSyncProfile').checked = this.getAttribute('data-isprimary') === 'true';
+                const modal = new bootstrap.Modal(document.getElementById('editBankAccountModal'));
+                modal.show();
+            });
+        });
+
+        document.querySelectorAll('.delete-bank-btn').forEach(btn => {
+            btn.addEventListener('click', function () {
+                const id = this.getAttribute('data-id');
+                const label = this.getAttribute('data-label') || 'this bank account';
+                document.getElementById('deleteBankId').value = id;
+                document.getElementById('deleteBankMessage').innerText = 'Are you sure you want to delete or deactivate "' + label + '"?';
+                const modal = new bootstrap.Modal(document.getElementById('deleteBankAccountModal'));
+                modal.show();
+            });
         });
 
         function updateGlobalAddButton(targetId) {

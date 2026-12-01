@@ -4,6 +4,7 @@ using SDK.ERP.Application.Common;
 using SDK.ERP.Application.ViewModels;
 using SDK.ERP.Domain.Entities.Admin;
 using SDK.ERP.Infrastructure.Data;
+using SDK.ERP.Web.Helpers;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -176,9 +177,14 @@ public class ProfileController : Controller
         company.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
+
+        // Automatically sync primary Company Profile bank account to the Disbursing Bank Accounts Master
+        var syncedBank = await CompanyBankSyncHelper.SyncFromCompanyProfileAsync(_db, company, onlyIfNoBankAccountsExist: false);
+
         _companyContext.ClearCache();
 
-        TempData["SuccessMessage"] = $"<strong>{company.CompanyName}</strong> profile and brand logo updated successfully! All invoice templates, headers, and reports are now dynamically aligned.";
+        TempData["SuccessMessage"] = $"<strong>{company.CompanyName}</strong> profile and brand logo updated successfully! All invoice templates, headers, and reports are now dynamically aligned." +
+            (syncedBank != null ? $" Primary bank account (<strong>{syncedBank.BankName} &mdash; A/c {syncedBank.AccountNumber}</strong>) has been synced to the Disbursing Bank Accounts Master." : "");
         return RedirectToAction(nameof(Index));
     }
 

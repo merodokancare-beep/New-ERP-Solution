@@ -7,6 +7,7 @@ using SDK.ERP.Domain.Entities.Banking;
 using SDK.ERP.Domain.Entities.MasterData;
 using SDK.ERP.Domain.Entities.Projects;
 using SDK.ERP.Infrastructure.Data;
+using SDK.ERP.Web.Helpers;
 
 namespace SDK.ERP.Web.Controllers;
 
@@ -93,7 +94,12 @@ public class ExpensesController : Controller
         }
 
         try { projects = await _db.Projects.OrderBy(p => p.ProjectName).AsNoTracking().ToListAsync(); } catch { }
-        try { bankAccounts = await _db.BankAccounts.Where(b => b.IsActive).OrderBy(b => b.BankName).AsNoTracking().ToListAsync(); } catch { }
+        try
+        {
+            var currentCompany = await _companyContext.GetCurrentCompanyAsync();
+            bankAccounts = await CompanyBankSyncHelper.GetActiveBankAccountsAsync(_db, currentCompany?.Id ?? 1);
+        }
+        catch { }
 
         decimal pettyCashBal = 0;
         try
@@ -852,14 +858,11 @@ public class ExpensesController : Controller
             ViewBag.Projects = new List<Project>();
         }
 
-        // 5. Bank Accounts (for NetBanking, UPI, Cheque, Card, DD)
+        // 5. Bank Accounts (for NetBanking, UPI, Cheque, Card, DD — auto-loads from Disbursing Bank Master / Company Profile)
         try
         {
-            ViewBag.BankAccounts = await _db.BankAccounts
-                .Where(b => b.IsActive)
-                .OrderBy(b => b.BankName)
-                .AsNoTracking()
-                .ToListAsync();
+            var currentCompany = await _companyContext.GetCurrentCompanyAsync();
+            ViewBag.BankAccounts = await CompanyBankSyncHelper.GetActiveBankAccountsAsync(_db, currentCompany?.Id ?? 1);
         }
         catch
         {

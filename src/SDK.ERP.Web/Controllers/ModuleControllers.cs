@@ -24,6 +24,7 @@ using SDK.ERP.Domain.Entities.Tax;
 using SDK.ERP.Application.ViewModels;
 
 using SDK.ERP.Infrastructure.Data;
+using SDK.ERP.Web.Helpers;
 
 namespace SDK.ERP.Web.Controllers;
 
@@ -450,6 +451,26 @@ public class MastersController : Controller
         try { accountGroups = await _db.AccountGroups.Include(g => g.Accounts).AsNoTracking().ToListAsync(); }
         catch { accountGroups = new List<AccountGroup>(); }
 
+        Company? currentCompany = null;
+        try { currentCompany = await _companyContext.GetCurrentCompanyAsync(); }
+        catch { }
+
+        List<BankAccount> bankAccounts;
+        try
+        {
+            if (currentCompany != null)
+            {
+                await CompanyBankSyncHelper.SyncFromCompanyProfileAsync(_db, currentCompany, onlyIfNoBankAccountsExist: true);
+            }
+            bankAccounts = await _db.BankAccounts
+                .OrderByDescending(b => b.IsActive)
+                .ThenBy(b => b.BankName)
+                .ThenBy(b => b.AccountNumber)
+                .AsNoTracking()
+                .ToListAsync();
+        }
+        catch { bankAccounts = new List<BankAccount>(); }
+
         var vm = new SDK.ERP.Application.ViewModels.MastersViewModel
         {
             Clients = clients,
@@ -459,7 +480,9 @@ public class MastersController : Controller
             AccountGroups = accountGroups,
             ProjectTypes = projectTypes,
             ExpenseTypes = expenseTypes,
-            States = states
+            States = states,
+            BankAccounts = bankAccounts,
+            CurrentCompany = currentCompany
         };
 
         return View(vm);
@@ -1918,6 +1941,251 @@ public class MastersController : Controller
 
     }
 
+    // =========================================================================
+    // DISBURSING / COMPANY BANK ACCOUNT MASTER CRUD
+    // =========================================================================
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> CreateBankAccount(
+        string bankName,
+        string? branchName,
+        string accountNumber,
+        string ifscCode,
+        string accountType = "CURRENT",
+        decimal bookBalance = 0,
+        bool syncToCompanyProfile = false)
+    {
+        if (string.IsNullOrWhiteSpace(bankName) || string.IsNullOrWhiteSpace(accountNumber) || string.IsNullOrWhiteSpace(ifscCode))
+        {
+            TempData["ErrorMessage"] = "Bank Name, Account Number, and IFSC Code are required.";
+            return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+        }
+
+        var currentCompany = await _companyContext.GetCurrentCompanyAsync();
+        var companyId = currentCompany?.Id ?? 1;
+        var cleanAcct = accountNumber.Trim();
+        var cleanBank = bankName.Trim();
+        var cleanIfsc = ifscCode.Trim().ToUpperInvariant();
+        var cleanBranch = branchName?.Trim();
+        var cleanType = string.IsNullOrWhiteSpace(accountType) ? "CURRENT" : accountType.Trim().ToUpperInvariant();
+
+        var duplicate = await _db.BankAccounts
+            .AnyAsync(b => b.CompanyId == companyId && b.AccountNumber.ToLower() == cleanAcct.ToLower());
+        if (duplicate)
+        {
+            TempData["ErrorMessage"] = $"A Company Bank Account with Account Number '{cleanAcct}' already exists.";
+            return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+        }
+
+        var glAccountId = await CompanyBankSyncHelper.ResolveDefaultBankGlAccountIdAsync(_db, companyId);
+
+        var bank = new BankAccount
+        {
+            CompanyId = companyId,
+            GlAccountId = glAccountId,
+            BankName = cleanBank,
+            BranchName = cleanBranch,
+            AccountNumber = cleanAcct,
+            IfscCode = cleanIfsc,
+            AccountType = cleanType,
+            BookBalance = bookBalance,
+            IsActive = true
+        };
+
+        _db.BankAccounts.Add(bank);
+
+        // If user asked to set as primary company bank OR company profile has no bank details yet, sync to Company Profile
+        var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId);
+        if (company != null && (syncToCompanyProfile || string.IsNullOrWhiteSpace(company.BankAccountNumber)))
+        {
+            company.BankName = cleanBank;
+            company.BankAccountNumber = cleanAcct;
+            company.BankIfsc = cleanIfsc;
+            company.BankBranch = cleanBranch;
+            company.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await _db.SaveChangesAsync();
+        if (company != null && (syncToCompanyProfile || string.IsNullOrWhiteSpace(company.BankAccountNumber)))
+        {
+            _companyContext.ClearCache();
+        }
+
+        TempData["SuccessMessage"] = $"Disbursing Bank Account <strong>{cleanBank} (A/c {cleanAcct})</strong> created successfully!" +
+            (syncToCompanyProfile ? " Also updated as Primary Bank in Company Profile." : "");
+        return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> UpdateBankAccount(
+        long id,
+        string bankName,
+        string? branchName,
+        string accountNumber,
+        string ifscCode,
+        string accountType = "CURRENT",
+        decimal bookBalance = 0,
+        bool isActive = true,
+        bool syncToCompanyProfile = false)
+    {
+        var bank = await _db.BankAccounts.FindAsync(id);
+        if (bank == null)
+        {
+            TempData["ErrorMessage"] = "Bank Account not found.";
+            return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+        }
+
+        if (string.IsNullOrWhiteSpace(bankName) || string.IsNullOrWhiteSpace(accountNumber) || string.IsNullOrWhiteSpace(ifscCode))
+        {
+            TempData["ErrorMessage"] = "Bank Name, Account Number, and IFSC Code are required.";
+            return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+        }
+
+        var oldAcctNo = bank.AccountNumber;
+        var cleanAcct = accountNumber.Trim();
+        var cleanBank = bankName.Trim();
+        var cleanIfsc = ifscCode.Trim().ToUpperInvariant();
+        var cleanBranch = branchName?.Trim();
+
+        var duplicate = await _db.BankAccounts
+            .AnyAsync(b => b.Id != id && b.CompanyId == bank.CompanyId && b.AccountNumber.ToLower() == cleanAcct.ToLower());
+        if (duplicate)
+        {
+            TempData["ErrorMessage"] = $"Another Bank Account already uses Account Number '{cleanAcct}'.";
+            return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+        }
+
+        bank.BankName = cleanBank;
+        bank.BranchName = cleanBranch;
+        bank.AccountNumber = cleanAcct;
+        bank.IfscCode = cleanIfsc;
+        bank.AccountType = string.IsNullOrWhiteSpace(accountType) ? "CURRENT" : accountType.Trim().ToUpperInvariant();
+        bank.BookBalance = bookBalance;
+        bank.IsActive = isActive;
+
+        // If syncing to Company Profile OR this account was already the Company Profile's primary bank account, keep them aligned
+        var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == bank.CompanyId);
+        bool wasCompanyPrimary = company != null &&
+            !string.IsNullOrWhiteSpace(company.BankAccountNumber) &&
+            company.BankAccountNumber.Trim().Equals(oldAcctNo.Trim(), StringComparison.OrdinalIgnoreCase);
+
+        if (company != null && (syncToCompanyProfile || wasCompanyPrimary))
+        {
+            company.BankName = cleanBank;
+            company.BankAccountNumber = cleanAcct;
+            company.BankIfsc = cleanIfsc;
+            company.BankBranch = cleanBranch;
+            company.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await _db.SaveChangesAsync();
+        if (company != null && (syncToCompanyProfile || wasCompanyPrimary))
+        {
+            _companyContext.ClearCache();
+        }
+
+        TempData["SuccessMessage"] = $"Disbursing Bank Account <strong>{cleanBank} (A/c {cleanAcct})</strong> updated successfully!";
+        return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ToggleBankAccount(long id)
+    {
+        var bank = await _db.BankAccounts.FindAsync(id);
+        if (bank != null)
+        {
+            bank.IsActive = !bank.IsActive;
+            await _db.SaveChangesAsync();
+            TempData["SuccessMessage"] = $"Bank Account <strong>{bank.BankName} ({bank.AccountNumber})</strong> marked as {(bank.IsActive ? "ACTIVE" : "INACTIVE")}.";
+        }
+        return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SetPrimaryCompanyBank(long id)
+    {
+        var bank = await _db.BankAccounts.FindAsync(id);
+        if (bank == null)
+        {
+            TempData["ErrorMessage"] = "Bank Account not found.";
+            return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+        }
+
+        var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == bank.CompanyId);
+        if (company != null)
+        {
+            company.BankName = bank.BankName;
+            company.BankAccountNumber = bank.AccountNumber;
+            company.BankIfsc = bank.IfscCode;
+            company.BankBranch = bank.BranchName;
+            company.UpdatedAt = DateTime.UtcNow;
+            bank.IsActive = true;
+            await _db.SaveChangesAsync();
+            _companyContext.ClearCache();
+            TempData["SuccessMessage"] = $"<strong>{bank.BankName} (A/c {bank.AccountNumber})</strong> is now set as the Primary Company Bank Account in Company Profile &amp; Invoices.";
+        }
+
+        return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SyncCompanyProfileBank()
+    {
+        var currentCompany = await _companyContext.GetCurrentCompanyAsync();
+        if (currentCompany == null || string.IsNullOrWhiteSpace(currentCompany.BankName) || string.IsNullOrWhiteSpace(currentCompany.BankAccountNumber))
+        {
+            TempData["ErrorMessage"] = "No banking details are configured in Company Profile yet. Please update them under Organization Profile → Banking & Invoicing.";
+            return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+        }
+
+        var synced = await CompanyBankSyncHelper.SyncFromCompanyProfileAsync(_db, currentCompany, onlyIfNoBankAccountsExist: false);
+        if (synced != null)
+        {
+            TempData["SuccessMessage"] = $"Synced Company Profile bank account <strong>{synced.BankName} (A/c {synced.AccountNumber})</strong> into Disbursing Bank Accounts Master!";
+        }
+        else
+        {
+            TempData["ErrorMessage"] = "Could not sync Company Profile bank account. Please check Company Profile banking coordinates.";
+        }
+
+        return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DeleteBankAccount(long id)
+    {
+        var bank = await _db.BankAccounts.FindAsync(id);
+        if (bank != null)
+        {
+            bool isUsed = await _db.VendorPayments.AnyAsync(p => p.BankAccountId == id)
+                       || await _db.DirectExpenses.AnyAsync(e => e.BankAccountId == id)
+                       || await _db.CustomerReceipts.AnyAsync(r => r.BankAccountId == id)
+                       || await _db.CashWithdrawals.AnyAsync(w => w.BankAccountId == id)
+                       || await _db.BankTransactions.AnyAsync(t => t.BankAccountId == id)
+                       || await _db.BankReconciliations.AnyAsync(r => r.BankAccountId == id);
+
+            if (isUsed)
+            {
+                bank.IsActive = false;
+                await _db.SaveChangesAsync();
+                TempData["SuccessMessage"] = $"Bank Account <strong>{bank.BankName} ({bank.AccountNumber})</strong> has linked financial transactions and was deactivated instead of deleted.";
+            }
+            else
+            {
+                _db.BankAccounts.Remove(bank);
+                await _db.SaveChangesAsync();
+                TempData["SuccessMessage"] = $"Bank Account <strong>{bank.BankName} ({bank.AccountNumber})</strong> deleted successfully!";
+            }
+        }
+        return RedirectToAction(nameof(Index), new { tab = "bankaccounts" });
+    }
+
 }
 
 [Authorize(Roles = "SUPER_ADMIN,ADMIN,COMPANY_ADMIN,ORG_ADMIN,PROJECT_MANAGER,ACCOUNTANT")]
@@ -1954,7 +2222,8 @@ public class ProjectsController : Controller
         }
         ViewBag.ProjectTypes = projectTypes;
         ViewBag.Users = await _db.Users.Where(u => u.IsActive).OrderBy(u => u.FullName).AsNoTracking().ToListAsync();
-        ViewBag.BankAccounts = await _db.BankAccounts.Where(b => b.IsActive).OrderBy(b => b.BankName).AsNoTracking().ToListAsync();
+        var projIndexCompany = await _companyContext.GetCurrentCompanyAsync();
+        ViewBag.BankAccounts = await CompanyBankSyncHelper.GetActiveBankAccountsAsync(_db, projIndexCompany?.Id ?? 1);
 
         var projects = await _db.Projects
             .Include(p => p.Client)
@@ -2167,7 +2436,8 @@ public class ProjectsController : Controller
             ViewBag.Milestones = await _db.ProjectMilestones.Where(m => m.ProjectId == project.Id).AsNoTracking().ToListAsync();
             ViewBag.Documents = await _db.DocumentAttachments.Where(d => (d.EntityType == "Project" || d.EntityType == "ProjectClosure" || d.EntityType == "ProjectExpense" || d.EntityType == "DeliveryChallan") && d.EntityId == project.Id).OrderByDescending(d => d.UploadedAt).AsNoTracking().ToListAsync();
             ViewBag.Users = await _db.Users.Where(u => u.IsActive).OrderBy(u => u.FullName).AsNoTracking().ToListAsync();
-            ViewBag.BankAccounts = await _db.BankAccounts.Where(b => b.IsActive).OrderBy(b => b.BankName).AsNoTracking().ToListAsync();
+            var projDetailCompany = await _companyContext.GetCurrentCompanyAsync();
+            ViewBag.BankAccounts = await CompanyBankSyncHelper.GetActiveBankAccountsAsync(_db, projDetailCompany?.Id ?? 1);
 
             // All Client Advances & Payment Receipts for this project
             try
@@ -3457,7 +3727,8 @@ public class SalesController : Controller
         var company = await _companyContext.GetCurrentCompanyAsync() ?? await _db.Companies.FirstOrDefaultAsync();
         ViewBag.Company = company;
         ViewBag.Clients = await _db.Clients.AsNoTracking().ToListAsync();
-        ViewBag.BankAccounts = await _db.BankAccounts.Where(b => b.IsActive).AsNoTracking().ToListAsync();
+        var salesCompany1 = await _companyContext.GetCurrentCompanyAsync();
+        ViewBag.BankAccounts = await CompanyBankSyncHelper.GetActiveBankAccountsAsync(_db, salesCompany1?.Id ?? 1);
         ViewBag.SelectedClientId = clientId;
 
         var invoiceQuery = _db.SalesInvoices
@@ -3747,7 +4018,8 @@ public class SalesController : Controller
         ViewData["ActiveMenu"] = "Sales";
         var company = await _companyContext.GetCurrentCompanyAsync();
         ViewBag.Company = company;
-        var bankAccounts = await _db.BankAccounts.Where(b => b.IsActive).AsNoTracking().ToListAsync();
+        var salesCompany2 = await _companyContext.GetCurrentCompanyAsync();
+        var bankAccounts = await CompanyBankSyncHelper.GetActiveBankAccountsAsync(_db, salesCompany2?.Id ?? 1);
         ViewBag.BankAccounts = bankAccounts;
 
         List<ExpenseType> expenseTypes;
@@ -3994,10 +4266,8 @@ public class SalesController : Controller
             .AsNoTracking()
             .ToListAsync();
 
-        ViewBag.BankAccounts = await _db.BankAccounts
-            .Where(b => b.IsActive)
-            .AsNoTracking()
-            .ToListAsync();
+        var salesCompany3 = await _companyContext.GetCurrentCompanyAsync();
+        ViewBag.BankAccounts = await CompanyBankSyncHelper.GetActiveBankAccountsAsync(_db, salesCompany3?.Id ?? 1);
 
         ViewBag.SelectedProjectId = projectId ?? 0;
         ViewBag.SelectedClientId = clientId ?? 0;
@@ -5224,7 +5494,11 @@ public class ProcurementController : Controller
         try { ViewBag.ExpenseTypes = await _db.ExpenseTypes.AsNoTracking().ToListAsync(); }
         catch { ViewBag.ExpenseTypes = new List<ExpenseType>(); }
 
-        try { ViewBag.BankAccounts = await _db.BankAccounts.Where(b => b.IsActive).OrderBy(b => b.BankName).AsNoTracking().ToListAsync(); }
+        try
+        {
+            var procCompany = await _companyContext.GetCurrentCompanyAsync();
+            ViewBag.BankAccounts = await CompanyBankSyncHelper.GetActiveBankAccountsAsync(_db, procCompany?.Id ?? 1);
+        }
         catch { ViewBag.BankAccounts = new List<BankAccount>(); }
 
         decimal pettyCashBal = 0;
@@ -6388,9 +6662,31 @@ public class ProcurementController : Controller
             ? (pettyCashVoucherNo ?? $"VPAY/{DateTime.Today:yyyyMMdd}/{po.Id:D4}")
             : $"VPAY/{DateTime.Today:yyyyMMdd}/{po.Id:D4}-{DateTime.UtcNow.Ticks.ToString().Substring(12)}";
 
-        var selectedBankId = bankAccountId.HasValue && bankAccountId.Value > 0
-            ? bankAccountId.Value
-            : (await _db.BankAccounts.Where(b => b.IsActive).Select(b => b.Id).FirstOrDefaultAsync());
+        long selectedBankId = 0;
+        if (!isCashPayment)
+        {
+            if (bankAccountId.HasValue && bankAccountId.Value > 0)
+            {
+                var validBank = await _db.BankAccounts.FirstOrDefaultAsync(b => b.Id == bankAccountId.Value && b.IsActive);
+                if (validBank != null) selectedBankId = validBank.Id;
+            }
+
+            if (selectedBankId == 0)
+            {
+                var activeBanks = await CompanyBankSyncHelper.GetActiveBankAccountsAsync(_db, po.CompanyId);
+                selectedBankId = activeBanks.FirstOrDefault()?.Id ?? 0;
+            }
+
+            if (selectedBankId == 0)
+            {
+                TempData["ErrorMessage"] = "No active Disbursing Bank Account found. Please add a Company Bank Account under Masters → Disbursing Bank Accounts or update your Company Profile before executing non-cash payments.";
+                return RedirectToAction(nameof(Index));
+            }
+        }
+        else
+        {
+            selectedBankId = await _db.BankAccounts.Where(b => b.IsActive).Select(b => b.Id).FirstOrDefaultAsync();
+        }
 
         var vendorPayment = new VendorPayment
         {

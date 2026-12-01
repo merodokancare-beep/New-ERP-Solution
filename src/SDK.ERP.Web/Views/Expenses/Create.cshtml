@@ -293,9 +293,14 @@
 
                 <!-- Non-Cash Dynamic Field 1: Bank Account -->
                 <div class="col-md-4" id="grpBankAccount">
-                    <label class="form-field-label" for="BankAccountId" id="lblBankAccount">
-                        Bank Account <span class="text-danger" id="reqBankAccount">*</span>
-                    </label>
+                    <div class="d-flex justify-content-between align-items-center">
+                        <label class="form-field-label" for="BankAccountId" id="lblBankAccount">
+                            Disbursing Bank Account <span class="text-danger" id="reqBankAccount">*</span>
+                        </label>
+                        <a asp-controller="Masters" asp-action="Index" asp-route-tab="bankaccounts" class="text-decoration-none fw-semibold" style="font-size: 11px;">
+                            <i class="fa-solid fa-building-columns me-1"></i>Manage
+                        </a>
+                    </div>
                     <select asp-for="BankAccountId" class="form-field-input form-select" id="BankAccountId">
                         <option value="">-- Select Bank Account --</option>
                         @foreach (var b in bankAccounts)

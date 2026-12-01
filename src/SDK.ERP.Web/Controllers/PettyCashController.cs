@@ -8,6 +8,7 @@ using SDK.ERP.Domain.Entities.Banking;
 using SDK.ERP.Domain.Entities.MasterData;
 using SDK.ERP.Domain.Entities.Projects;
 using SDK.ERP.Infrastructure.Data;
+using SDK.ERP.Web.Helpers;
 
 namespace SDK.ERP.Web.Controllers;
 
@@ -82,11 +83,7 @@ public class PettyCashController : Controller
 
         try
         {
-            bankAccounts = await _db.BankAccounts
-                .Where(b => b.IsActive)
-                .OrderBy(b => b.BankName)
-                .AsNoTracking()
-                .ToListAsync();
+            bankAccounts = await CompanyBankSyncHelper.GetActiveBankAccountsAsync(_db, companyId);
         }
         catch { }
 

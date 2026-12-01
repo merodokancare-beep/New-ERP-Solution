@@ -391,9 +391,14 @@
 
                 <div class="row g-3 mb-4">
                     <div class="col-12">
-                        <div class="alert alert-info py-2 px-3 d-flex align-items-center mb-2" style="font-size: 13px;">
-                            <i class="fa-solid fa-circle-info me-2 fs-5"></i>
-                            <div>These banking coordinates and authorized signatures will automatically print at the bottom of all generated <strong>Tax Invoices, Quotations, and Payment Receipts</strong>.</div>
+                        <div class="alert alert-info py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2" style="font-size: 13px;">
+                            <div class="d-flex align-items-center">
+                                <i class="fa-solid fa-circle-info me-2 fs-5"></i>
+                                <div>These banking coordinates print on <strong>Tax Invoices &amp; Quotations</strong> and automatically sync to the <strong>Disbursing Bank Accounts Master</strong> for Vendor PO &amp; Direct Payments.</div>
+                            </div>
+                            <a asp-controller="Masters" asp-action="Index" asp-route-tab="bankaccounts" class="btn btn-sm btn-outline-primary bg-white">
+                                <i class="fa-solid fa-building-columns me-1"></i> Manage All Company Bank Accounts
+                            </a>
                         </div>
                     </div>
 
