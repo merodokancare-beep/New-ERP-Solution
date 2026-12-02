@@ -266,9 +266,9 @@
             </div>
         </div>
 
-        <!-- Row 2: Vendor Name, Office Use Toggle, Project Name & Expense Head -->
+        <!-- Row 2: Vendor Name, Project Name (with Office Use Checkbox) & Expense Head -->
         <div class="row g-3 mb-3">
-            <div class="col-md-3">
+            <div class="col-md-4">
                 <label class="proc-label">Vendor Name <span class="text-danger">*</span></label>
                 <select name="vendorId" id="vendorId" class="form-select proc-input" required>
                     <option value="">--- Select Vendor Name ---</option>
@@ -280,15 +280,16 @@
                     }
                 </select>
             </div>
-            <div class="col-md-3">
-                <label class="proc-label">Is Procurement for Office Use? <span class="text-danger">*</span></label>
-                <select name="isOfficeUse" id="isOfficeUse" class="form-select proc-input" required>
-                    <option value="false" selected>No (Project / General)</option>
-                    <option value="true">Yes (Register in Office Inventory)</option>
-                </select>
-            </div>
-            <div class="col-md-3">
-                <label class="proc-label">Project Name (If Applicable)</label>
+            <div class="col-md-4">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <label class="proc-label mb-0">Project Name (If Applicable)</label>
+                    <div class="form-check mb-0">
+                        <input type="checkbox" name="isOfficeUse" id="isOfficeUse" value="true" class="form-check-input" style="cursor: pointer;" />
+                        <label class="form-check-label fw-semibold text-primary" for="isOfficeUse" style="font-size: 12px; cursor: pointer;">
+                            For Office Use?
+                        </label>
+                    </div>
+                </div>
                 <select name="projectId" id="projectId" class="form-select proc-input">
                     <option value="">--- Select Project Name ---</option>
                     @foreach (var p in projects)
@@ -309,7 +310,7 @@
                     <i class="fa-solid fa-ban me-1 text-secondary"></i>Disabled because this procurement is for Office Use.
                 </div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-4">
                 <label class="proc-label">Expense Head / Ledger Account</label>
                 <input type="text" name="expenseHead" id="expenseHead" class="form-control proc-input" list="expenseHeadOptions" placeholder="e.g. Office Asset (Ledger - Computer &amp; Accessories)" />
                 <datalist id="expenseHeadOptions">
@@ -778,7 +779,7 @@
 
         function syncOfficeUseState() {
             if (!isOfficeUseSelect || !projectSelect) return;
-            const isOffice = isOfficeUseSelect.value === "true";
+            const isOffice = isOfficeUseSelect.checked;
             if (isOffice) {
                 projectSelect.value = "";
                 projectSelect.disabled = true;
