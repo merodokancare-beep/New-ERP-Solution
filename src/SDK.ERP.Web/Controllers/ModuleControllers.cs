@@ -14,6 +14,7 @@ using SDK.ERP.Domain.Entities.Projects;
 using SDK.ERP.Domain.Entities.Sales;
 
 using SDK.ERP.Domain.Entities.Procurement;
+using SDK.ERP.Domain.Entities.Inventory;
 
 using SDK.ERP.Domain.Entities.Accounting;
 
@@ -3739,6 +3740,8 @@ public class SalesController : Controller
                 BEGIN
                     IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[PurchaseOrders]') OR object_id = OBJECT_ID('[dbo].[PurchaseOrders]')) AND name = 'PoType')
                         ALTER TABLE [PurchaseOrders] ADD [PoType] NVARCHAR(100) NULL;
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[PurchaseOrders]') OR object_id = OBJECT_ID('[dbo].[PurchaseOrders]')) AND name = 'IsOfficeUse')
+                        ALTER TABLE [PurchaseOrders] ADD [IsOfficeUse] BIT NOT NULL DEFAULT 0;
                     IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[PurchaseOrders]') OR object_id = OBJECT_ID('[dbo].[PurchaseOrders]')) AND name = 'ShipTo')
                         ALTER TABLE [PurchaseOrders] ADD [ShipTo] NVARCHAR(MAX) NULL;
                     IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[PurchaseOrders]') OR object_id = OBJECT_ID('[dbo].[PurchaseOrders]')) AND name = 'Remarks')
@@ -5822,6 +5825,7 @@ public class ProcurementController : Controller
         DateTime? poDate,
         long? vendorId,
         long? projectId,
+        bool isOfficeUse,
         string? shipTo,
         string? remarks,
         string? termsConditions,
@@ -5988,8 +5992,16 @@ public class ProcurementController : Controller
             approvalStatus = "PENDING_APPROVAL";
         }
 
+        // If Office Use is selected, enforce no Project link
+        if (isOfficeUse)
+        {
+            projectId = null;
+        }
+
         var expenseHead = string.IsNullOrWhiteSpace(form["expenseHead"])
-            ? ((projectId.HasValue && projectId.Value > 0) ? "Project (Ledger - Project Ledger)" : "Office Asset (Ledger - Computer & Accessories (Asset))")
+            ? (isOfficeUse
+                ? "Office Inventory & Consumables"
+                : ((projectId.HasValue && projectId.Value > 0) ? "Project (Ledger - Project Ledger)" : "Office Asset (Ledger - Computer & Accessories (Asset))"))
             : form["expenseHead"].ToString().Trim();
 
         var po = new PurchaseOrder
@@ -5997,7 +6009,8 @@ public class ProcurementController : Controller
             CompanyId = company.Id,
             BranchId = branch.Id,
             VendorId = vendorId.Value,
-            ProjectId = projectId.HasValue && projectId.Value > 0 ? projectId : null,
+            ProjectId = isOfficeUse ? null : (projectId.HasValue && projectId.Value > 0 ? projectId : null),
+            IsOfficeUse = isOfficeUse,
             PoNumber = poNumber,
             PoType = string.IsNullOrWhiteSpace(poType) ? "Standard Purchase Order" : poType,
             PoDate = poDate ?? DateTime.Today,
@@ -6036,18 +6049,160 @@ public class ProcurementController : Controller
             await _db.SaveChangesAsync();
         }
 
-        await LogPoActivityAsync(po.Id, "PO_CREATED", "Purchase Order Created", $"PO #{po.PoNumber} created for ₹ {total:N2}.", total, remarks: remarks);
+        int registeredInvCount = 0;
+        if (po.IsOfficeUse && poItems != null && poItems.Count > 0)
+        {
+            registeredInvCount = await RegisterOfficeInventoryForPoAsync(po, poItems);
+        }
+
+        var invNotice = registeredInvCount > 0
+            ? $" <strong>{registeredInvCount} item(s) automatically registered in Office Inventory.</strong>"
+            : "";
+
+        await LogPoActivityAsync(po.Id, "PO_CREATED", "Purchase Order Created", $"PO #{po.PoNumber} created for ₹ {total:N2}." + (po.IsOfficeUse ? " [Office Use -> Office Inventory]" : ""), total, remarks: remarks);
         if (approvalStatus == "APPROVED")
         {
             await LogPoActivityAsync(po.Id, "PO_APPROVED", "PO Auto-Approved", "PO approved automatically under user authority limits.", total);
-            TempData["SuccessMessage"] = $"Purchase Order <strong>{po.PoNumber}</strong> issued and <strong>APPROVED</strong> successfully for &#8377; {total:N2} (Direct approval under authority limits)!";
+            TempData["SuccessMessage"] = $"Purchase Order <strong>{po.PoNumber}</strong> issued and <strong>APPROVED</strong> successfully for &#8377; {total:N2} (Direct approval under authority limits)!{invNotice}";
         }
         else
         {
-            TempData["SuccessMessage"] = $"Purchase Order <strong>{po.PoNumber}</strong> created for &#8377; {total:N2} and <strong>SUBMITTED FOR APPROVAL</strong> (Exceeds &#8377;1 Lakh limit or raised by subordinate).";
+            TempData["SuccessMessage"] = $"Purchase Order <strong>{po.PoNumber}</strong> created for &#8377; {total:N2} and <strong>SUBMITTED FOR APPROVAL</strong> (Exceeds &#8377;1 Lakh limit or raised by subordinate).{invNotice}";
         }
 
         return RedirectToAction(nameof(Index));
+    }
+
+    private async Task<int> RegisterOfficeInventoryForPoAsync(PurchaseOrder po, List<PurchaseOrderItem> poItems)
+    {
+        if (!po.IsOfficeUse || poItems == null || !poItems.Any()) return 0;
+
+        try
+        {
+            bool alreadyRegistered = await _db.StockTransactions
+                .IgnoreQueryFilters()
+                .AnyAsync(st => st.ReferenceType == "OFFICE_PO" && st.ReferenceId == po.Id);
+            if (alreadyRegistered) return 0;
+
+            var category = await _db.ItemCategories
+                .OrderByDescending(c => c.CategoryName.Contains("Office") || c.CategoryName.Contains("Consumable"))
+                .FirstOrDefaultAsync();
+            if (category == null)
+            {
+                category = new ItemCategory { CategoryName = "Office Inventory & Supplies", IsActive = true };
+                _db.ItemCategories.Add(category);
+                await _db.SaveChangesAsync();
+            }
+
+            var unit = await _db.ItemUnits
+                .OrderByDescending(u => u.UnitCode == "NOS" || u.UnitCode == "PCS")
+                .FirstOrDefaultAsync();
+            if (unit == null)
+            {
+                unit = new ItemUnit { UnitCode = "NOS", UnitName = "Numbers", IsDecimalAllowed = false };
+                _db.ItemUnits.Add(unit);
+                await _db.SaveChangesAsync();
+            }
+
+            var allTaxRates = await _db.TaxRates.OrderBy(t => t.RatePercentage).ToListAsync();
+            var defaultTax = allTaxRates.FirstOrDefault(t => t.RatePercentage == 18m) ?? allTaxRates.FirstOrDefault();
+            if (defaultTax == null)
+            {
+                defaultTax = new TaxRate
+                {
+                    TaxName = "GST 18%",
+                    RatePercentage = 18m,
+                    CgstPercentage = 9m,
+                    SgstPercentage = 9m,
+                    IgstPercentage = 18m,
+                    IsActive = true
+                };
+                _db.TaxRates.Add(defaultTax);
+                await _db.SaveChangesAsync();
+            }
+
+            int registered = 0;
+            int lineIndex = 1;
+            bool isDurable = (po.PoType?.Contains("Capital", StringComparison.OrdinalIgnoreCase) == true)
+                          || (po.ExpenseHead?.Contains("Asset", StringComparison.OrdinalIgnoreCase) == true);
+
+            foreach (var line in poItems)
+            {
+                var itemName = (line.ItemDescription ?? string.Empty).Trim();
+                if (string.IsNullOrWhiteSpace(itemName) || line.OrderedQty <= 0) continue;
+                if (itemName.Length > 200) itemName = itemName.Substring(0, 200);
+
+                var existingItem = await _db.Items
+                    .IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(i => i.CompanyId == po.CompanyId && i.ItemName.ToLower() == itemName.ToLower());
+
+                Item invItem;
+                if (existingItem != null)
+                {
+                    existingItem.CurrentStockQty += line.OrderedQty;
+                    if (line.UnitRate > 0) existingItem.UnitCost = line.UnitRate;
+                    if (string.IsNullOrWhiteSpace(existingItem.HsnSacCode) && !string.IsNullOrWhiteSpace(line.HsnSacCode))
+                        existingItem.HsnSacCode = line.HsnSacCode;
+                    existingItem.IsActive = true;
+                    invItem = existingItem;
+                }
+                else
+                {
+                    var matchedTax = allTaxRates.FirstOrDefault(t => t.RatePercentage == line.GstRate) ?? defaultTax;
+                    var itemCode = $"OFF-{po.Id}-{lineIndex:D2}";
+                    if (await _db.Items.IgnoreQueryFilters().AnyAsync(i => i.ItemCode == itemCode))
+                    {
+                        itemCode = $"OFF-{po.Id}-{DateTime.UtcNow:mmss}{lineIndex}";
+                    }
+
+                    invItem = new Item
+                    {
+                        CompanyId = po.CompanyId,
+                        ItemCode = itemCode,
+                        ItemName = itemName,
+                        CategoryId = category.Id,
+                        UnitId = unit.Id,
+                        TaxRateId = matchedTax.Id,
+                        HsnSacCode = string.IsNullOrWhiteSpace(line.HsnSacCode) ? "998313" : line.HsnSacCode.Trim(),
+                        UnitCost = line.UnitRate,
+                        CurrentStockQty = line.OrderedQty,
+                        ReorderLevelQty = 5,
+                        IsDurableAsset = isDurable,
+                        IsActive = true
+                    };
+                    _db.Items.Add(invItem);
+                    await _db.SaveChangesAsync();
+                }
+
+                line.ItemId = invItem.Id;
+
+                var stockTx = new StockTransaction
+                {
+                    CompanyId = po.CompanyId,
+                    ItemId = invItem.Id,
+                    TransactionDate = po.PoDate,
+                    TransactionType = "INWARD",
+                    ReferenceType = "OFFICE_PO",
+                    ReferenceId = po.Id,
+                    Quantity = line.OrderedQty,
+                    UnitCost = line.UnitRate,
+                    BalanceQtyAfter = invItem.CurrentStockQty
+                };
+                _db.StockTransactions.Add(stockTx);
+                registered++;
+                lineIndex++;
+            }
+
+            if (registered > 0)
+            {
+                await _db.SaveChangesAsync();
+            }
+            return registered;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     [HttpGet]
@@ -6103,6 +6258,7 @@ public class ProcurementController : Controller
         DateTime? poDate,
         long? vendorId,
         long? projectId,
+        bool isOfficeUse,
         string? shipTo,
         string? remarks,
         string? termsConditions,
@@ -6237,8 +6393,15 @@ public class ProcurementController : Controller
             total = totalBillingAmount.Value;
         }
 
+        if (isOfficeUse)
+        {
+            projectId = null;
+        }
+
         var expenseHead = string.IsNullOrWhiteSpace(form["expenseHead"])
-            ? ((projectId.HasValue && projectId.Value > 0) ? "Project (Ledger - Project Ledger)" : "Office Asset (Ledger - Computer & Accessories (Asset))")
+            ? (isOfficeUse
+                ? "Office Inventory & Consumables"
+                : ((projectId.HasValue && projectId.Value > 0) ? "Project (Ledger - Project Ledger)" : "Office Asset (Ledger - Computer & Accessories (Asset))"))
             : form["expenseHead"].ToString().Trim();
 
         // Update PO details
@@ -6246,7 +6409,8 @@ public class ProcurementController : Controller
         if (!string.IsNullOrWhiteSpace(poNumber)) po.PoNumber = poNumber;
         if (poDate.HasValue) po.PoDate = poDate.Value;
         po.VendorId = vendorId.Value;
-        po.ProjectId = projectId.HasValue && projectId.Value > 0 ? projectId : null;
+        po.IsOfficeUse = isOfficeUse;
+        po.ProjectId = isOfficeUse ? null : (projectId.HasValue && projectId.Value > 0 ? projectId : null);
         po.ShipTo = shipTo;
         po.Remarks = remarks;
         po.TermsConditions = termsConditions;
@@ -6270,9 +6434,16 @@ public class ProcurementController : Controller
 
         await _db.SaveChangesAsync();
 
+        int registeredInvCount = 0;
+        if (po.IsOfficeUse && poItems.Any())
+        {
+            registeredInvCount = await RegisterOfficeInventoryForPoAsync(po, poItems);
+        }
+
         await LogPoActivityAsync(po.Id, "PO_UPDATED", "Purchase Order Updated", $"PO #{po.PoNumber} details updated. Revised Total: ₹ {total:N2}.", total, remarks: remarks);
 
-        TempData["SuccessMessage"] = $"Purchase Order <strong>{po.PoNumber}</strong> updated successfully!";
+        TempData["SuccessMessage"] = $"Purchase Order <strong>{po.PoNumber}</strong> updated successfully!" +
+            (registeredInvCount > 0 ? $" <strong>{registeredInvCount} item(s) registered in Office Inventory.</strong>" : "");
         return RedirectToAction(nameof(Index));
     }
 
@@ -7034,6 +7205,8 @@ public class ProcurementController : Controller
                 BEGIN
                     IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[PurchaseOrders]') OR object_id = OBJECT_ID('[dbo].[PurchaseOrders]')) AND name = 'PoType')
                         ALTER TABLE [PurchaseOrders] ADD [PoType] NVARCHAR(100) NULL;
+                    IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[PurchaseOrders]') OR object_id = OBJECT_ID('[dbo].[PurchaseOrders]')) AND name = 'IsOfficeUse')
+                        ALTER TABLE [PurchaseOrders] ADD [IsOfficeUse] BIT NOT NULL DEFAULT 0;
                     IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[PurchaseOrders]') OR object_id = OBJECT_ID('[dbo].[PurchaseOrders]')) AND name = 'ShipTo')
                         ALTER TABLE [PurchaseOrders] ADD [ShipTo] NVARCHAR(MAX) NULL;
                     IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[PurchaseOrders]') OR object_id = OBJECT_ID('[dbo].[PurchaseOrders]')) AND name = 'Remarks')

@@ -270,9 +270,9 @@
             </div>
         </div>
 
-        <!-- Row 2: Vendor Name, Project Name & Expense Head -->
+        <!-- Row 2: Vendor Name, Office Use Toggle, Project Name & Expense Head -->
         <div class="row g-3 mb-3">
-            <div class="col-md-4">
+            <div class="col-md-3">
                 <label class="proc-label">Vendor Name <span class="text-danger">*</span></label>
                 <select name="vendorId" id="vendorId" class="form-select proc-input" required>
                     <option value="">--- Select Vendor Name ---</option>
@@ -284,7 +284,14 @@
                     }
                 </select>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-3">
+                <label class="proc-label">Is Procurement for Office Use? <span class="text-danger">*</span></label>
+                <select name="isOfficeUse" id="isOfficeUse" class="form-select proc-input" required>
+                    <option value="false" selected="@(!Model.IsOfficeUse ? "selected" : null)">No (Project / General)</option>
+                    <option value="true" selected="@(Model.IsOfficeUse ? "selected" : null)">Yes (Register in Office Inventory)</option>
+                </select>
+            </div>
+            <div class="col-md-3">
                 <label class="proc-label">Project Name (If Applicable)</label>
                 <select name="projectId" id="projectId" class="form-select proc-input">
                     <option value="">--- Select Project Name ---</option>
@@ -303,18 +310,27 @@
                         </option>
                     }
                 </select>
+                <div id="officeUseProjectHint" class="text-muted mt-1 d-none" style="font-size: 11px;">
+                    <i class="fa-solid fa-ban me-1 text-secondary"></i>Disabled because this procurement is for Office Use.
+                </div>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-3">
                 <label class="proc-label">Expense Head / Ledger Account</label>
                 <input type="text" name="expenseHead" id="expenseHead" class="form-control proc-input" list="expenseHeadOptions" value="@Model.ExpenseHead" placeholder="e.g. Office Asset (Ledger - Computer &amp; Accessories)" />
                 <datalist id="expenseHeadOptions">
                     <option value="Project (Ledger - Project Ledger)" />
+                    <option value="Office Inventory &amp; Consumables" />
                     <option value="Office Asset (Ledger - Computer &amp; Accessories (Asset))" />
                     <option value="Consumables &amp; Office Supplies" />
                     <option value="Direct Engineering &amp; Service" />
                     <option value="Plant &amp; Machinery (Asset)" />
                 </datalist>
             </div>
+        </div>
+
+        <div id="officeInventoryBanner" class="alert alert-info py-2 px-3 mb-3 d-none align-items-center gap-2" style="font-size: 12.5px; border-radius: 6px;">
+            <i class="fa-solid fa-boxes-stacked text-primary"></i>
+            <div><strong>Office Use Procurement:</strong> Project selection is disabled. Items in this Purchase Order are synced to <strong>Office Inventory</strong>.</div>
         </div>
 
         <!-- Row 3: Purchase Date & Ship To -->
@@ -703,6 +719,44 @@
             applyGstSplit(tr);
             bindRowEvents(tr);
         });
+
+        // Office Use Toggle -> disables Project dropdown
+        const projectSelect = document.getElementById("projectId");
+        const isOfficeUseSelect = document.getElementById("isOfficeUse");
+        const officeUseProjectHint = document.getElementById("officeUseProjectHint");
+        const officeInventoryBanner = document.getElementById("officeInventoryBanner");
+        const expenseHeadInput = document.getElementById("expenseHead");
+
+        function syncOfficeUseState() {
+            if (!isOfficeUseSelect || !projectSelect) return;
+            const isOffice = isOfficeUseSelect.value === "true";
+            if (isOffice) {
+                projectSelect.value = "";
+                projectSelect.disabled = true;
+                projectSelect.classList.add("bg-light", "text-muted");
+                if (officeUseProjectHint) officeUseProjectHint.classList.remove("d-none");
+                if (officeInventoryBanner) {
+                    officeInventoryBanner.classList.remove("d-none");
+                    officeInventoryBanner.classList.add("d-flex");
+                }
+                if (expenseHeadInput && (!expenseHeadInput.value.trim() || expenseHeadInput.value === "Project (Ledger - Project Ledger)")) {
+                    expenseHeadInput.value = "Office Inventory & Consumables";
+                }
+            } else {
+                projectSelect.disabled = false;
+                projectSelect.classList.remove("bg-light", "text-muted");
+                if (officeUseProjectHint) officeUseProjectHint.classList.add("d-none");
+                if (officeInventoryBanner) {
+                    officeInventoryBanner.classList.add("d-none");
+                    officeInventoryBanner.classList.remove("d-flex");
+                }
+            }
+        }
+
+        if (isOfficeUseSelect) {
+            isOfficeUseSelect.addEventListener("change", syncOfficeUseState);
+            syncOfficeUseState();
+        }
 
         // Vendor selection changes GST split mode
         vendorSelect.addEventListener("change", function () {

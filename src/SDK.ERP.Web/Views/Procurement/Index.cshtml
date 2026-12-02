@@ -424,6 +424,12 @@
                                 <div class="text-muted" style="font-size: 13px;">
                                     Dated: <strong class="text-dark">@po.PoDate.ToString("dd MMM yyyy")</strong>
                                 </div>
+                                @if (po.IsOfficeUse)
+                                {
+                                    <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle px-2 py-1" style="font-size: 11px;">
+                                        <i class="fa-solid fa-boxes-stacked me-1"></i>Office Inventory
+                                    </span>
+                                }
                             </div>
 
                             <!-- Status Badge aligned to right -->

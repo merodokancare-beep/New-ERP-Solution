@@ -12,6 +12,7 @@ public class PurchaseOrder : ITenantEntity
     public long BranchId { get; set; }
     public long VendorId { get; set; }
     public long? ProjectId { get; set; }
+    public bool IsOfficeUse { get; set; } = false;
     public long? PrId { get; set; }
     public string PoNumber { get; set; } = string.Empty;
     public string? PoType { get; set; }
