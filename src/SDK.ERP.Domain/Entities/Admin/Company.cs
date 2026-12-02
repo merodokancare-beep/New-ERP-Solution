@@ -41,6 +41,9 @@ public class Company
     public string? AuthorizedSignatoryDesignation { get; set; }
     public string? TermsAndConditions { get; set; }
 
+    // Historical Data Entry Control (Super Admin Toggle — Disabled by default)
+    public bool AllowEditableAutoIds { get; set; } = false;
+
     public ICollection<Branch> Branches { get; set; } = new List<Branch>();
     public ICollection<User> Users { get; set; } = new List<User>();
 }

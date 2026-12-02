@@ -14,4 +14,5 @@ public class ProfileViewModel
     public int TotalInvoicesCount { get; set; }
     public int TotalClientsCount { get; set; }
     public int TotalVendorsCount { get; set; }
+    public bool IsSuperAdmin { get; set; }
 }

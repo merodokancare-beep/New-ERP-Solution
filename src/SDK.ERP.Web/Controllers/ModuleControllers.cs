@@ -1677,13 +1677,28 @@ public class MastersController : Controller
 
     [ValidateAntiForgeryToken]
 
-    public async Task<IActionResult> EditItem(long id, string itemName, decimal unitCost, decimal reorderLevelQty)
+    public async Task<IActionResult> EditItem(long id, string itemName, decimal unitCost, decimal reorderLevelQty, string? itemCode = null)
 
     {
 
         var item = await _db.Items.FindAsync(id);
 
         if (item == null) return NotFound();
+
+        if (!string.IsNullOrWhiteSpace(itemCode))
+        {
+            var cleanCode = itemCode.Trim();
+            if (!string.Equals(item.ItemCode, cleanCode, StringComparison.OrdinalIgnoreCase))
+            {
+                bool dup = await _db.Items.IgnoreQueryFilters().AnyAsync(i => i.Id != id && i.ItemCode.ToLower() == cleanCode.ToLower());
+                if (dup)
+                {
+                    TempData["ErrorMessage"] = $"Item Code '{cleanCode}' is already in use by another item.";
+                    return RedirectToAction(nameof(Index), new { tab = "items" });
+                }
+                item.ItemCode = cleanCode;
+            }
+        }
 
         item.ItemName = string.IsNullOrWhiteSpace(itemName) ? item.ItemName : itemName.Trim();
 
@@ -1695,7 +1710,7 @@ public class MastersController : Controller
 
         TempData["SuccessMessage"] = $"Item {item.ItemName} ({item.ItemCode}) updated successfully!";
 
-        return RedirectToAction(nameof(Index));
+        return RedirectToAction(nameof(Index), new { tab = "items" });
 
     }
 
@@ -2686,13 +2701,20 @@ public class ProjectsController : Controller
             await _db.SaveChangesAsync();
         }
 
+        var resolvedProjectCode = string.IsNullOrWhiteSpace(projectCode) ? $"PRJ-{DateTime.Now:yyyyMMdd-HHmm}" : projectCode.Trim();
+        if (await _db.Projects.IgnoreQueryFilters().AnyAsync(p => p.ProjectCode.ToLower() == resolvedProjectCode.ToLower()))
+        {
+            TempData["ErrorMessage"] = $"Project Code '{resolvedProjectCode}' already exists. Please use a unique Project Code.";
+            return RedirectToAction(nameof(Index));
+        }
+
         var project = new Project
         {
             CompanyId = company.Id,
             BranchId = branch.Id,
             ClientId = clientId.Value,
             ManagerId = manager?.Id,
-            ProjectCode = string.IsNullOrWhiteSpace(projectCode) ? $"PRJ-{DateTime.Now:yyyyMMdd-HHmm}" : projectCode.Trim(),
+            ProjectCode = resolvedProjectCode,
             ProjectName = string.IsNullOrWhiteSpace(projectName) ? "New Project" : projectName.Trim(),
             ProjectType = string.IsNullOrWhiteSpace(projectType) ? "STANDARD" : projectType.Trim(),
             Division = string.IsNullOrWhiteSpace(division) ? "GENERAL SUPPLY" : division.Trim(),
@@ -2795,7 +2817,19 @@ public class ProjectsController : Controller
             return RedirectToAction(nameof(Index));
         }
 
-        project.ProjectCode = string.IsNullOrWhiteSpace(projectCode) ? project.ProjectCode : projectCode.Trim();
+        if (!string.IsNullOrWhiteSpace(projectCode))
+        {
+            var newCode = projectCode.Trim();
+            if (!string.Equals(project.ProjectCode, newCode, StringComparison.OrdinalIgnoreCase))
+            {
+                if (await _db.Projects.IgnoreQueryFilters().AnyAsync(p => p.Id != id && p.ProjectCode.ToLower() == newCode.ToLower()))
+                {
+                    TempData["ErrorMessage"] = $"Project Code '{newCode}' is already assigned to another project.";
+                    return RedirectToAction(nameof(Index));
+                }
+                project.ProjectCode = newCode;
+            }
+        }
         project.ProjectName = string.IsNullOrWhiteSpace(projectName) ? project.ProjectName : projectName.Trim();
         project.ClientId = clientId;
         project.ProjectType = string.IsNullOrWhiteSpace(projectType) ? project.ProjectType : projectType.Trim();

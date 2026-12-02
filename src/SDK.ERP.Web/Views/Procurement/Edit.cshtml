@@ -249,8 +249,8 @@
         <!-- Row 1: PO Reference Number, PO Type & Initiator / Raised By Role -->
         <div class="row g-3 mb-3">
             <div class="col-md-4">
-                <label class="proc-label">PO Reference Number <small class="text-muted fw-normal">(Unique)</small></label>
-                <input type="text" name="poNumber" class="form-control proc-input bg-light fw-semibold" value="@Model.PoNumber" required />
+                <label class="proc-label">PO Reference Number <small class="text-muted fw-normal" data-auto-id-badge="true">(Auto-Generated)</small></label>
+                <input type="text" name="poNumber" data-auto-id-field="true" class="form-control proc-input bg-light fw-semibold" value="@Model.PoNumber" readonly required />
             </div>
             <div class="col-md-4">
                 <label class="proc-label">PO Type <span class="text-danger">*</span></label>

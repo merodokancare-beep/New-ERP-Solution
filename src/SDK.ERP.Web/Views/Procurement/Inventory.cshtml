@@ -185,9 +185,9 @@
                     <div class="mb-3">
                         <label class="form-label fw-semibold d-flex justify-content-between align-items-center">
                             <span>Item / SKU Code <span class="text-danger">*</span></span>
-                            <span class="text-muted" style="font-size: 11px;"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
+                            <span class="text-muted" style="font-size: 11px;" data-auto-id-badge="true"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
                         </label>
-                        <input type="text" class="form-control text-uppercase bg-light text-muted fw-semibold" name="itemCode" value="ITM-@DateTime.Now.ToString("MMddHHmm")" readonly required />
+                        <input type="text" data-auto-id-field="true" class="form-control text-uppercase bg-light text-muted fw-semibold" name="itemCode" value="ITM-@DateTime.Now.ToString("MMddHHmm")" readonly required />
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Item Name &amp; Description <span class="text-danger">*</span></label>

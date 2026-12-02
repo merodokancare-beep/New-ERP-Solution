@@ -30,7 +30,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
 </head>
-<body>
+<body data-allow-edit-auto-ids="@(currentCompany.AllowEditableAutoIds ? "true" : "false")">
     <div class="app-container" id="appContainer">
         <!-- Backdrop for mobile drawer -->
         <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
@@ -398,6 +398,12 @@
                             </div>
                         </div>
                     </div>
+                    @if (currentCompany.AllowEditableAutoIds)
+                    {
+                        <a asp-controller="Profile" asp-action="Index" class="badge bg-warning text-dark text-decoration-none d-none d-md-inline-flex align-items-center gap-1 px-2 py-1 border border-warning-subtle shadow-sm" style="font-size: 11px;" title="Auto-generated IDs are currently editable (Historical Entry Mode). Click to manage in Organization Profile.">
+                            <i class="fa-solid fa-lock-open"></i> Editable IDs ON
+                        </a>
+                    }
                     <button class="icon-btn" id="themeToggleBtn" title="Toggle Dark/Light Mode">
                         <i class="fa-solid fa-moon"></i>
                     </button>
@@ -521,6 +527,41 @@
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
     <script src="~/js/notifications.js" asp-append-version="true"></script>
+    <script>
+        (function () {
+            const allowEdit = document.body.getAttribute('data-allow-edit-auto-ids') === 'true';
+            function applyAutoIdPolicy(root) {
+                const container = root || document;
+                container.querySelectorAll('input[data-auto-id-field="true"]').forEach(function (inp) {
+                    if (allowEdit) {
+                        inp.removeAttribute('readonly');
+                        inp.readOnly = false;
+                        inp.classList.remove('bg-light', 'text-muted');
+                        inp.style.backgroundColor = '#FFFBEB';
+                        inp.style.borderColor = '#F59E0B';
+                        if (!inp.title) inp.title = 'Editable (Historical Entry Mode enabled by Super Admin)';
+                    } else {
+                        inp.setAttribute('readonly', 'readonly');
+                        inp.readOnly = true;
+                        inp.classList.add('bg-light');
+                    }
+                });
+                if (allowEdit) {
+                    container.querySelectorAll('[data-auto-id-badge="true"]').forEach(function (badge) {
+                        badge.innerHTML = '<i class="fa-solid fa-lock-open text-warning me-1"></i>Editable';
+                        badge.classList.remove('text-muted');
+                        badge.classList.add('text-warning-emphasis', 'fw-semibold');
+                    });
+                }
+            }
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', function () { applyAutoIdPolicy(document); });
+            } else {
+                applyAutoIdPolicy(document);
+            }
+            window.applyAutoIdPolicy = applyAutoIdPolicy;
+        })();
+    </script>
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

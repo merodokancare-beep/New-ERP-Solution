@@ -419,8 +419,11 @@
 
                                                             <div class="col-md-6">
 
-                                                                <label class="form-label fw-semibold" style="font-size: 12.5px;">Client Code <span class="text-danger">*</span></label>
-                                                                <input type="text" name="clientCode" class="form-control fw-semibold bg-light text-muted" value="@c.ClientCode" readonly required />
+                                                                <label class="form-label fw-semibold d-flex justify-content-between align-items-center" style="font-size: 12.5px;">
+                                                                    <span>Client Code <span class="text-danger">*</span></span>
+                                                                    <span class="text-muted" style="font-size: 11px;" data-auto-id-badge="true"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
+                                                                </label>
+                                                                <input type="text" name="clientCode" data-auto-id-field="true" class="form-control fw-semibold bg-light text-muted" value="@c.ClientCode" readonly required />
 
                                                             </div>
 
@@ -784,8 +787,11 @@
 
                                                             <div class="col-md-6">
 
-                                                                <label class="form-label fw-semibold" style="font-size: 12.5px;">Vendor Code <span class="text-danger">*</span></label>
-                                                                <input type="text" name="vendorCode" class="form-control fw-semibold bg-light text-muted" value="@v.VendorCode" readonly required />
+                                                                <label class="form-label fw-semibold d-flex justify-content-between align-items-center" style="font-size: 12.5px;">
+                                                                    <span>Vendor Code <span class="text-danger">*</span></span>
+                                                                    <span class="text-muted" style="font-size: 11px;" data-auto-id-badge="true"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
+                                                                </label>
+                                                                <input type="text" name="vendorCode" data-auto-id-field="true" class="form-control fw-semibold bg-light text-muted" value="@v.VendorCode" readonly required />
 
                                                             </div>
 
@@ -1096,9 +1102,12 @@
 
                                                             <div class="col-md-6">
 
-                                                                <label class="form-label fw-semibold" style="font-size: 12.5px;">Item Code</label>
+                                                                <label class="form-label fw-semibold d-flex justify-content-between align-items-center" style="font-size: 12.5px;">
+                                                                    <span>Item Code</span>
+                                                                    <span class="text-muted" style="font-size: 11px;" data-auto-id-badge="true"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
+                                                                </label>
 
-                                                                <input type="text" class="form-control bg-light" value="@item.ItemCode" readonly />
+                                                                <input type="text" name="itemCode" data-auto-id-field="true" class="form-control bg-light" value="@item.ItemCode" readonly />
 
                                                             </div>
 
@@ -2958,11 +2967,11 @@
 
                                 <span>Client Code <span class="text-danger">*</span></span>
 
-                                <span class="text-muted" style="font-size: 11px;"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
+                                <span class="text-muted" style="font-size: 11px;" data-auto-id-badge="true"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
 
                             </label>
 
-                            <input type="text" name="clientCode" class="form-control fw-semibold bg-light text-muted" value="CL-@DateTime.Now.ToString("MMddHHmm")" readonly required />
+                            <input type="text" name="clientCode" data-auto-id-field="true" class="form-control fw-semibold bg-light text-muted" value="CL-@DateTime.Now.ToString("MMddHHmm")" readonly required />
 
                         </div>
 
@@ -3134,11 +3143,11 @@
 
                                 <span>Vendor Code <span class="text-danger">*</span></span>
 
-                                <span class="text-muted" style="font-size: 11px;"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
+                                <span class="text-muted" style="font-size: 11px;" data-auto-id-badge="true"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
 
                             </label>
 
-                            <input type="text" name="vendorCode" class="form-control fw-semibold bg-light text-muted" value="VEN-@DateTime.Now.ToString("MMddHHmm")" readonly required />
+                            <input type="text" name="vendorCode" data-auto-id-field="true" class="form-control fw-semibold bg-light text-muted" value="VEN-@DateTime.Now.ToString("MMddHHmm")" readonly required />
 
                         </div>
 
@@ -3329,11 +3338,11 @@
 
                                 <span>Item Code <span class="text-danger">*</span></span>
 
-                                <span class="text-muted" style="font-size: 11px;"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
+                                <span class="text-muted" style="font-size: 11px;" data-auto-id-badge="true"><i class="fa-solid fa-lock me-1"></i>Auto-Generated</span>
 
                             </label>
 
-                            <input type="text" name="itemCode" class="form-control bg-light text-muted fw-semibold" value="ITM-@DateTime.Now.ToString("MMddHHmm")" readonly required />
+                            <input type="text" name="itemCode" data-auto-id-field="true" class="form-control bg-light text-muted fw-semibold" value="ITM-@DateTime.Now.ToString("MMddHHmm")" readonly required />
 
                         </div>
 

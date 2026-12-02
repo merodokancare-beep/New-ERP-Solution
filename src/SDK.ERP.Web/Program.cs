@@ -127,6 +127,10 @@ using (var scope = app.Services.CreateScope())
                 END
             END");
 
+        // 0.1 Ensure Company.AllowEditableAutoIds column exists (Default: 0 / Disabled)
+        await RunPatchAsync("IF OBJECT_ID('[admin].[companies]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[admin].[companies]') AND name = 'AllowEditableAutoIds') ALTER TABLE [admin].[companies] ADD [AllowEditableAutoIds] BIT NOT NULL DEFAULT 0;");
+        await RunPatchAsync("IF OBJECT_ID('[dbo].[companies]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[companies]') AND name = 'AllowEditableAutoIds') ALTER TABLE [dbo].[companies] ADD [AllowEditableAutoIds] BIT NOT NULL DEFAULT 0;");
+
         // 1. Critical Vendor & Client columns (Fixes Invalid column name 'Address'/'StateCode'/'StateName')
         await RunPatchAsync("IF OBJECT_ID('[master].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'Address') ALTER TABLE [master].[vendors] ADD [Address] NVARCHAR(500) NULL;");
         await RunPatchAsync("IF OBJECT_ID('[dbo].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'Address') ALTER TABLE [dbo].[vendors] ADD [Address] NVARCHAR(500) NULL;");

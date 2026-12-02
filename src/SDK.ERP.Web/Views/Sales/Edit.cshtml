@@ -202,10 +202,10 @@
         <div class="inv-card-body">
             <div class="row g-3">
                 <div class="col-md-3">
-                    <label class="inv-label">Reference Number / Invoice No <small class="text-muted fw-normal">(Auto-Generated)</small></label>
+                    <label class="inv-label">Reference Number / Invoice No <small class="text-muted fw-normal" data-auto-id-badge="true">(Auto-Generated)</small></label>
                     <div class="input-icon-group">
                         <span class="icon-addon"><i class="fa-solid fa-hashtag"></i></span>
-                        <input type="text" name="invoiceNumber" class="form-control inv-input bg-light" value="@Model.InvoiceNumber" readonly />
+                        <input type="text" name="invoiceNumber" data-auto-id-field="true" class="form-control inv-input bg-light" value="@Model.InvoiceNumber" readonly />
                     </div>
                 </div>
                 <div class="col-md-3">
@@ -639,7 +639,7 @@
                     <div class="row g-3">
                         <div class="col-md-4">
                             <label class="form-label fw-bold text-secondary" style="font-size: 12px;">CLIENT CODE <span class="text-danger">*</span></label>
-                            <input type="text" class="form-control" id="quickClientCode" value="CL-@DateTime.Now.ToString("MMddHHmm")" readonly style="background: #F8FAFC; font-size: 13px; font-weight: 600;" />
+                            <input type="text" class="form-control" id="quickClientCode" data-auto-id-field="true" value="CL-@DateTime.Now.ToString("MMddHHmm")" readonly style="background: #F8FAFC; font-size: 13px; font-weight: 600;" />
                         </div>
                         <div class="col-md-8">
                             <label class="form-label fw-bold text-secondary" style="font-size: 12px;">CLIENT / COMPANY NAME <span class="text-danger">*</span></label>

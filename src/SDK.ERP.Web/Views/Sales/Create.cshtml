@@ -191,10 +191,10 @@
         <div class="inv-card-body">
             <div class="row g-3">
                 <div class="col-md-3">
-                    <label class="inv-label">Reference Number / Invoice No <small class="text-muted fw-normal">(Auto-Generated)</small></label>
+                    <label class="inv-label">Reference Number / Invoice No <small class="text-muted fw-normal" data-auto-id-badge="true">(Auto-Generated)</small></label>
                     <div class="input-icon-group">
                         <span class="icon-addon"><i class="fa-solid fa-hashtag"></i></span>
-                        <input type="text" name="invoiceNumber" class="form-control inv-input bg-light" value="@ViewBag.AutoInvoiceNumber" placeholder="# Auto-generating..." readonly />
+                        <input type="text" name="invoiceNumber" data-auto-id-field="true" class="form-control inv-input bg-light" value="@ViewBag.AutoInvoiceNumber" placeholder="# Auto-generating..." readonly />
                     </div>
                 </div>
                 <div class="col-md-3">
@@ -563,7 +563,7 @@
                                     <span>Client Code <span class="text-danger">*</span></span>
                                     <span class="text-muted" style="font-size: 10.5px;"><i class="fa-solid fa-lock me-1"></i>Auto</span>
                                 </label>
-                                <input type="text" id="quickClientCode" name="clientCode" class="form-control form-control-sm inv-input bg-light text-muted fw-semibold" value="CL-@DateTime.Now.ToString("MMddHHmm")" readonly required />
+                                <input type="text" id="quickClientCode" name="clientCode" data-auto-id-field="true" class="form-control form-control-sm inv-input bg-light text-muted fw-semibold" value="CL-@DateTime.Now.ToString("MMddHHmm")" readonly required />
                             </div>
                             <div class="col-md-7">
                                 <label class="inv-label" style="font-size: 12px;">Client / Company Name <span class="text-danger">*</span></label>

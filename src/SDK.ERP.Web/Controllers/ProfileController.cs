@@ -91,7 +91,8 @@ public class ProfileController : Controller
             TotalProjectsCount = await _db.Projects.CountAsync(p => p.CompanyId == currentCompany.Id),
             TotalInvoicesCount = await _db.SalesInvoices.CountAsync(i => i.CompanyId == currentCompany.Id),
             TotalClientsCount = await _db.Clients.CountAsync(c => c.CompanyId == currentCompany.Id),
-            TotalVendorsCount = await _db.Vendors.CountAsync(v => v.CompanyId == currentCompany.Id)
+            TotalVendorsCount = await _db.Vendors.CountAsync(v => v.CompanyId == currentCompany.Id),
+            IsSuperAdmin = isMasterAdmin
         };
 
         return View(vm);
@@ -200,6 +201,37 @@ public class ProfileController : Controller
 
         TempData["SuccessMessage"] = $"<strong>{company.CompanyName}</strong> profile and brand logo updated successfully! All invoice templates, headers, and reports are now dynamically aligned." +
             (syncedBank != null ? $" Primary bank account (<strong>{syncedBank.BankName} &mdash; A/c {syncedBank.AccountNumber}</strong>) has been synced to the Disbursing Bank Accounts Master." : "");
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ToggleEditableAutoIds(bool enable)
+    {
+        var currentUser = await _companyContext.GetCurrentUserAsync();
+        if (!await IsCurrentUserSuperAdminAsync(currentUser))
+        {
+            TempData["ErrorMessage"] = "Unauthorized: Only a Super Admin can enable or disable editing of auto-generated ID fields.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var currentCompany = await _companyContext.GetCurrentCompanyAsync();
+        var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == currentCompany.Id);
+        if (company == null)
+        {
+            TempData["ErrorMessage"] = "Active organization could not be located.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        company.AllowEditableAutoIds = enable;
+        company.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync();
+        _companyContext.ClearCache();
+
+        TempData["SuccessMessage"] = enable
+            ? $"<strong>Editable Auto-Generated IDs ENABLED</strong> for <strong>{company.CompanyName}</strong>. Users can now edit all auto-generated ID, code, and document number fields across the ERP (ideal for entering previous financial year records)."
+            : $"<strong>Editable Auto-Generated IDs DISABLED</strong> for <strong>{company.CompanyName}</strong>. All auto-generated ID, code, and document number fields are now locked back to read-only.";
+
         return RedirectToAction(nameof(Index));
     }
 
