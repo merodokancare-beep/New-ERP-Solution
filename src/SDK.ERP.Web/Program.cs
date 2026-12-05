@@ -135,6 +135,58 @@ using (var scope = app.Services.CreateScope())
         await RunPatchAsync("IF OBJECT_ID('[PurchaseOrders]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[PurchaseOrders]') AND name = 'IsOfficeUse') ALTER TABLE [PurchaseOrders] ADD [IsOfficeUse] BIT NOT NULL DEFAULT 0;");
         await RunPatchAsync("IF OBJECT_ID('[dbo].[PurchaseOrders]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[PurchaseOrders]') AND name = 'IsOfficeUse') ALTER TABLE [dbo].[PurchaseOrders] ADD [IsOfficeUse] BIT NOT NULL DEFAULT 0;");
 
+        // 0.3 Ensure SalesInvoices & SalesInvoiceItems allow nullable ProjectId / TaxRateId (dropping dependent indexes temporarily) and have GST rate columns
+        await RunPatchAsync(@"
+            IF OBJECT_ID('[sales].[sales_invoices]') IS NOT NULL
+            BEGIN
+                IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'ProjectId' AND is_nullable = 0)
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'IX_sales_invoices_ProjectId')
+                        DROP INDEX [IX_sales_invoices_ProjectId] ON [sales].[sales_invoices];
+                    ALTER TABLE [sales].[sales_invoices] ALTER COLUMN [ProjectId] BIGINT NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'IX_sales_invoices_ProjectId')
+                        CREATE INDEX [IX_sales_invoices_ProjectId] ON [sales].[sales_invoices] ([ProjectId]);
+                END
+                IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'WorkOrderNo')
+                    ALTER TABLE [sales].[sales_invoices] ADD [WorkOrderNo] NVARCHAR(100) NULL;
+                IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'WorkOrderDate')
+                    ALTER TABLE [sales].[sales_invoices] ADD [WorkOrderDate] DATETIME2 NULL;
+                IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'BillingAttention')
+                    ALTER TABLE [sales].[sales_invoices] ADD [BillingAttention] NVARCHAR(250) NULL;
+                IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'Remarks')
+                    ALTER TABLE [sales].[sales_invoices] ADD [Remarks] NVARCHAR(MAX) NULL;
+                IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'DeductionRemarks')
+                    ALTER TABLE [sales].[sales_invoices] ADD [DeductionRemarks] NVARCHAR(250) NULL;
+                IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'DeductionAmount')
+                    ALTER TABLE [sales].[sales_invoices] ADD [DeductionAmount] DECIMAL(18,2) NOT NULL DEFAULT 0;
+            END");
+        await RunPatchAsync(@"
+            IF OBJECT_ID('[sales].[sales_invoices]') IS NOT NULL
+               AND EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'PlaceOfSupply' AND max_length < 100)
+            BEGIN
+                ALTER TABLE [sales].[sales_invoices] ALTER COLUMN [PlaceOfSupply] NVARCHAR(50) NOT NULL;
+            END");
+        await RunPatchAsync(@"
+            IF OBJECT_ID('[SalesInvoiceItems]') IS NOT NULL
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[SalesInvoiceItems]') AND name = 'GstRate')
+                    ALTER TABLE [SalesInvoiceItems] ADD [GstRate] DECIMAL(18,2) NOT NULL DEFAULT 0;
+                IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[SalesInvoiceItems]') AND name = 'IgstRate')
+                    ALTER TABLE [SalesInvoiceItems] ADD [IgstRate] DECIMAL(18,2) NOT NULL DEFAULT 0;
+                IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[SalesInvoiceItems]') AND name = 'CgstRate')
+                    ALTER TABLE [SalesInvoiceItems] ADD [CgstRate] DECIMAL(18,2) NOT NULL DEFAULT 0;
+                IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[SalesInvoiceItems]') AND name = 'SgstRate')
+                    ALTER TABLE [SalesInvoiceItems] ADD [SgstRate] DECIMAL(18,2) NOT NULL DEFAULT 0;
+                IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[SalesInvoiceItems]') AND name = 'TaxRateId' AND is_nullable = 0)
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[SalesInvoiceItems]') AND name = 'IX_SalesInvoiceItems_TaxRateId')
+                        DROP INDEX [IX_SalesInvoiceItems_TaxRateId] ON [SalesInvoiceItems];
+                    ALTER TABLE [SalesInvoiceItems] ALTER COLUMN [TaxRateId] INT NULL;
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[SalesInvoiceItems]') AND name = 'IX_SalesInvoiceItems_TaxRateId')
+                        CREATE INDEX [IX_SalesInvoiceItems_TaxRateId] ON [SalesInvoiceItems] ([TaxRateId]);
+                END
+            END");
+
         // 1. Critical Vendor & Client columns (Fixes Invalid column name 'Address'/'StateCode'/'StateName')
         await RunPatchAsync("IF OBJECT_ID('[master].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[master].[vendors]') AND name = 'Address') ALTER TABLE [master].[vendors] ADD [Address] NVARCHAR(500) NULL;");
         await RunPatchAsync("IF OBJECT_ID('[dbo].[vendors]') IS NOT NULL AND NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[dbo].[vendors]') AND name = 'Address') ALTER TABLE [dbo].[vendors] ADD [Address] NVARCHAR(500) NULL;");

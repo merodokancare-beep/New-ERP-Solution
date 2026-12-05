@@ -109,8 +109,13 @@ public class HomeController : Controller
         var exceptionHandlerPathFeature = HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerPathFeature>();
         if (exceptionHandlerPathFeature?.Error != null)
         {
-            _logger.LogError(exceptionHandlerPathFeature.Error, "Live unhandled exception on path {Path}: {Message}", exceptionHandlerPathFeature.Path, exceptionHandlerPathFeature.Error.Message);
-            ViewBag.ErrorMessage = exceptionHandlerPathFeature.Error.Message;
+            var err = exceptionHandlerPathFeature.Error;
+            var baseEx = err.GetBaseException();
+            var detailedMessage = baseEx != null && !string.Equals(baseEx.Message, err.Message, StringComparison.Ordinal)
+                ? $"{err.Message} — {baseEx.Message}"
+                : err.Message;
+            _logger.LogError(err, "Live unhandled exception on path {Path}: {Message}", exceptionHandlerPathFeature.Path, detailedMessage);
+            ViewBag.ErrorMessage = detailedMessage;
             ViewBag.ErrorPath = exceptionHandlerPathFeature.Path;
         }
 

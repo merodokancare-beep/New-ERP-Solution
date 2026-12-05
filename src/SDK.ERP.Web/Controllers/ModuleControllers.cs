@@ -3574,6 +3574,14 @@ public class SalesController : Controller
         {
             @"IF OBJECT_ID('[sales].[sales_invoices]') IS NOT NULL
               BEGIN
+                  IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'ProjectId' AND is_nullable = 0)
+                  BEGIN
+                      IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'IX_sales_invoices_ProjectId')
+                          DROP INDEX [IX_sales_invoices_ProjectId] ON [sales].[sales_invoices];
+                      ALTER TABLE [sales].[sales_invoices] ALTER COLUMN [ProjectId] BIGINT NULL;
+                      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'IX_sales_invoices_ProjectId')
+                          CREATE INDEX [IX_sales_invoices_ProjectId] ON [sales].[sales_invoices] ([ProjectId]);
+                  END
                   IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'WorkOrderNo')
                       ALTER TABLE [sales].[sales_invoices] ADD [WorkOrderNo] NVARCHAR(100) NULL;
                   IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'WorkOrderDate')
@@ -3590,8 +3598,20 @@ public class SalesController : Controller
                       ALTER TABLE [sales].[sales_invoices] ADD [PlaceOfSupply] NVARCHAR(50) NULL;
               END",
 
+            @"IF OBJECT_ID('[sales].[sales_invoices]') IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'PlaceOfSupply' AND max_length < 100)
+              BEGIN
+                  ALTER TABLE [sales].[sales_invoices] ALTER COLUMN [PlaceOfSupply] NVARCHAR(50) NOT NULL;
+              END",
+
             @"IF OBJECT_ID('[SalesInvoices]') IS NOT NULL OR OBJECT_ID('[dbo].[SalesInvoices]') IS NOT NULL
               BEGIN
+                  IF EXISTS (SELECT 1 FROM sys.columns WHERE (object_id = OBJECT_ID('[SalesInvoices]') OR object_id = OBJECT_ID('[dbo].[SalesInvoices]')) AND name = 'ProjectId' AND is_nullable = 0)
+                  BEGIN
+                      IF EXISTS (SELECT 1 FROM sys.indexes WHERE (object_id = OBJECT_ID('[SalesInvoices]') OR object_id = OBJECT_ID('[dbo].[SalesInvoices]')) AND name = 'IX_SalesInvoices_ProjectId')
+                          DROP INDEX [IX_SalesInvoices_ProjectId] ON [SalesInvoices];
+                      ALTER TABLE [SalesInvoices] ALTER COLUMN [ProjectId] BIGINT NULL;
+                  END
                   IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[SalesInvoices]') OR object_id = OBJECT_ID('[dbo].[SalesInvoices]')) AND name = 'WorkOrderNo')
                       ALTER TABLE [SalesInvoices] ADD [WorkOrderNo] NVARCHAR(100) NULL;
                   IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[SalesInvoices]') OR object_id = OBJECT_ID('[dbo].[SalesInvoices]')) AND name = 'WorkOrderDate')
@@ -3643,7 +3663,11 @@ public class SalesController : Controller
                   IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoice_items]') AND name = 'SgstRate')
                       ALTER TABLE [sales].[sales_invoice_items] ADD [SgstRate] DECIMAL(18,2) NOT NULL DEFAULT 0;
                   IF EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('[sales].[sales_invoice_items]') AND name = 'TaxRateId' AND is_nullable = 0)
+                  BEGIN
+                      IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[sales].[sales_invoice_items]') AND name = 'IX_sales_invoice_items_TaxRateId')
+                          DROP INDEX [IX_sales_invoice_items_TaxRateId] ON [sales].[sales_invoice_items];
                       ALTER TABLE [sales].[sales_invoice_items] ALTER COLUMN [TaxRateId] INT NULL;
+                  END
               END",
 
             @"IF OBJECT_ID('[SalesInvoiceItems]') IS NOT NULL OR OBJECT_ID('[dbo].[SalesInvoiceItems]') IS NOT NULL
@@ -3657,7 +3681,13 @@ public class SalesController : Controller
                   IF NOT EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[SalesInvoiceItems]') OR object_id = OBJECT_ID('[dbo].[SalesInvoiceItems]')) AND name = 'SgstRate')
                       ALTER TABLE [SalesInvoiceItems] ADD [SgstRate] DECIMAL(18,2) NOT NULL DEFAULT 0;
                   IF EXISTS (SELECT * FROM sys.columns WHERE (object_id = OBJECT_ID('[SalesInvoiceItems]') OR object_id = OBJECT_ID('[dbo].[SalesInvoiceItems]')) AND name = 'TaxRateId' AND is_nullable = 0)
+                  BEGIN
+                      IF EXISTS (SELECT 1 FROM sys.indexes WHERE (object_id = OBJECT_ID('[SalesInvoiceItems]') OR object_id = OBJECT_ID('[dbo].[SalesInvoiceItems]')) AND name = 'IX_SalesInvoiceItems_TaxRateId')
+                          DROP INDEX [IX_SalesInvoiceItems_TaxRateId] ON [SalesInvoiceItems];
                       ALTER TABLE [SalesInvoiceItems] ALTER COLUMN [TaxRateId] INT NULL;
+                      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE (object_id = OBJECT_ID('[SalesInvoiceItems]') OR object_id = OBJECT_ID('[dbo].[SalesInvoiceItems]')) AND name = 'IX_SalesInvoiceItems_TaxRateId')
+                          CREATE INDEX [IX_SalesInvoiceItems_TaxRateId] ON [SalesInvoiceItems] ([TaxRateId]);
+                  END
               END"
         };
 
@@ -3671,6 +3701,43 @@ public class SalesController : Controller
         }
 
         await EnsureCustomerReceiptColumnsAsync();
+    }
+
+    private async Task<string> GenerateUniqueInvoiceNumberAsync(DateTime invDate)
+    {
+        var startYear = invDate.Month >= 4 ? invDate.Year : invDate.Year - 1;
+        var endYear = (startYear + 1) % 100;
+        var existingNumbers = new HashSet<string>(
+            await _db.SalesInvoices.IgnoreQueryFilters().AsNoTracking().Select(i => i.InvoiceNumber).ToListAsync(),
+            StringComparer.OrdinalIgnoreCase);
+
+        var seq = await _db.SalesInvoices.CountAsync() + 1;
+        string candidate;
+        do
+        {
+            candidate = $"INV/{startYear % 100:D2}-{endYear:D2}/{seq:D4}";
+            seq++;
+        } while (existingNumbers.Contains(candidate));
+
+        return candidate;
+    }
+
+    private static string SanitizePlaceOfSupply(string? rawStateCode)
+    {
+        var trimmed = (rawStateCode ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed)) return "07";
+        if (trimmed.Length > 5) trimmed = trimmed.Substring(0, 5).Trim();
+        return string.IsNullOrEmpty(trimmed) ? "07" : trimmed;
+    }
+
+    private static int? ResolveTaxRateId(decimal gstRate, List<TaxRate> taxRates)
+    {
+        if (taxRates == null || taxRates.Count == 0) return null;
+        var exact = taxRates.FirstOrDefault(t => t.IsActive && t.RatePercentage == gstRate)
+                    ?? taxRates.FirstOrDefault(t => t.RatePercentage == gstRate)
+                    ?? taxRates.FirstOrDefault(t => t.IsActive)
+                    ?? taxRates.FirstOrDefault();
+        return exact?.Id;
     }
 
     private async Task EnsureCustomerReceiptColumnsAsync()
@@ -4755,6 +4822,7 @@ public class SalesController : Controller
     public async Task<IActionResult> Create()
     {
         ViewData["ActiveMenu"] = "Sales";
+        await EnsureSalesInvoiceColumnsAsync();
         var company = await _companyContext.GetCurrentCompanyAsync();
         ViewBag.Company = company;
 
@@ -4764,8 +4832,7 @@ public class SalesController : Controller
         var endYear = (startYear + 1) % 100;
         ViewBag.FinancialYearCode = fy != null ? fy.FyCode : $"FY {startYear}-{endYear}";
 
-        var count = await _db.SalesInvoices.CountAsync() + 1;
-        ViewBag.AutoInvoiceNumber = $"INV/{startYear % 100}-{endYear}/{count:D4}";
+        ViewBag.AutoInvoiceNumber = await GenerateUniqueInvoiceNumberAsync(today);
 
         List<Project> projects;
         try
@@ -4812,303 +4879,366 @@ public class SalesController : Controller
         decimal? gstRate,
         IFormCollection form)
     {
-        var company = await _companyContext.GetCurrentCompanyAsync();
-        var branch = await _db.Branches.FirstOrDefaultAsync(b => b.CompanyId == company.Id) ?? new Branch
+        try
         {
-            CompanyId = company.Id, BranchCode = "HQ", BranchName = "Main Branch"
-        };
-        if (branch.Id == 0) { _db.Branches.Add(branch); await _db.SaveChangesAsync(); }
+            await EnsureSalesInvoiceColumnsAsync();
 
-        Project? project = null;
-        Client? client = null;
-
-        var invoiceAgainst = form["invoiceAgainst"].ToString()?.Trim();
-        if (string.IsNullOrEmpty(invoiceAgainst))
-        {
-            invoiceAgainst = (projectId.HasValue && projectId.Value > 0) ? "Project" : "Client";
-        }
-
-        if (invoiceAgainst == "Project" && projectId.HasValue && projectId.Value > 0)
-        {
-            project = await _db.Projects.Include(p => p.Client).FirstOrDefaultAsync(p => p.Id == projectId.Value);
-            if (project != null)
+            var company = await _companyContext.GetCurrentCompanyAsync()
+                          ?? await _db.Companies.FirstOrDefaultAsync();
+            if (company == null)
             {
-                client = project.Client ?? await _db.Clients.FindAsync(project.ClientId);
-                clientId = project.ClientId;
+                TempData["ErrorMessage"] = "Active company profile could not be resolved. Please refresh and try again.";
+                return RedirectToAction(nameof(Create));
             }
-        }
-        else if (invoiceAgainst == "Client" || (clientId.HasValue && clientId.Value > 0 && (!projectId.HasValue || projectId.Value == 0)))
-        {
-            if (clientId.HasValue && clientId.Value > 0)
+
+            var branch = await _db.Branches.FirstOrDefaultAsync(b => b.CompanyId == company.Id) ?? new Branch
+            {
+                CompanyId = company.Id, BranchCode = "HQ", BranchName = "Main Branch"
+            };
+            if (branch.Id == 0) { _db.Branches.Add(branch); await _db.SaveChangesAsync(); }
+
+            Project? project = null;
+            Client? client = null;
+
+            var invoiceAgainst = form["invoiceAgainst"].ToString()?.Trim();
+            if (string.IsNullOrEmpty(invoiceAgainst))
+            {
+                invoiceAgainst = (projectId.HasValue && projectId.Value > 0) ? "Project" : "Client";
+            }
+
+            if (invoiceAgainst == "Project" && projectId.HasValue && projectId.Value > 0)
+            {
+                project = await _db.Projects.Include(p => p.Client).FirstOrDefaultAsync(p => p.Id == projectId.Value);
+                if (project != null)
+                {
+                    client = project.Client ?? await _db.Clients.FindAsync(project.ClientId);
+                    clientId = project.ClientId;
+                }
+            }
+            else if (invoiceAgainst == "Client" || (clientId.HasValue && clientId.Value > 0 && (!projectId.HasValue || projectId.Value == 0)))
+            {
+                if (clientId.HasValue && clientId.Value > 0)
+                {
+                    client = await _db.Clients.FindAsync(clientId.Value);
+                }
+                project = null;
+                projectId = null;
+            }
+
+            if (client == null && clientId.HasValue && clientId.Value > 0)
             {
                 client = await _db.Clients.FindAsync(clientId.Value);
             }
-            project = null;
-            projectId = null;
-        }
 
-        if (client == null && clientId.HasValue && clientId.Value > 0)
-        {
-            client = await _db.Clients.FindAsync(clientId.Value);
-        }
-
-        if (client == null)
-        {
-            client = await _db.Clients.FirstOrDefaultAsync();
-            if (client != null)
+            if (client == null)
             {
-                clientId = client.Id;
-            }
-            else
-            {
-                // Create a fallback client
-                client = new Client
+                client = await _db.Clients.FirstOrDefaultAsync();
+                if (client != null)
                 {
-                    CompanyId = company.Id,
-                    ClientCode = "CUST-001",
-                    ClientName = !string.IsNullOrWhiteSpace(billingAttention) ? billingAttention : "Corporate Client",
-                    BillingAddress = "Corporate Office",
-                    StateCode = "07"
-                };
-                _db.Clients.Add(client);
-                await _db.SaveChangesAsync();
-                clientId = client.Id;
-            }
-        }
-
-        if (invoiceAgainst == "Project" && project == null)
-        {
-            project = await _db.Projects.Include(p => p.Client).FirstOrDefaultAsync();
-            if (project != null)
-            {
-                projectId = project.Id;
-                client = project.Client ?? await _db.Clients.FindAsync(project.ClientId) ?? client;
-                clientId = project.ClientId;
-            }
-        }
-
-        // Parse line items from form collections
-        var descriptions = form["itemDescription[]"].Count > 0 ? form["itemDescription[]"].ToList() : form["itemDescription"].ToList();
-        var hsnCodes = form["itemHsn[]"].Count > 0 ? form["itemHsn[]"].ToList() : form["itemHsn"].ToList();
-        var itemGsts = form["itemGst[]"].Count > 0 ? form["itemGst[]"].ToList() : form["itemGst"].ToList();
-        var itemIgsts = form["itemIgst[]"].Count > 0 ? form["itemIgst[]"].ToList() : form["itemIgst"].ToList();
-        var itemCgsts = form["itemCgst[]"].Count > 0 ? form["itemCgst[]"].ToList() : form["itemCgst"].ToList();
-        var itemSgsts = form["itemSgst[]"].Count > 0 ? form["itemSgst[]"].ToList() : form["itemSgst"].ToList();
-        var qtys = form["itemQty[]"].Count > 0 ? form["itemQty[]"].ToList() : form["itemQty"].ToList();
-        var rates = form["itemRate[]"].Count > 0 ? form["itemRate[]"].ToList() : form["itemRate"].ToList();
-
-        var invoiceItems = new List<SalesInvoiceItem>();
-        decimal calculatedTaxable = 0;
-        decimal calculatedCgst = 0;
-        decimal calculatedSgst = 0;
-        decimal calculatedIgst = 0;
-
-        int rowCount = descriptions.Count;
-        for (int i = 0; i < rowCount; i++)
-        {
-            var desc = descriptions[i]?.Trim();
-            if (string.IsNullOrWhiteSpace(desc)) continue;
-
-            decimal qty = 1.0m;
-            if (i < qtys.Count && decimal.TryParse(qtys[i], out var parsedQty) && parsedQty > 0)
-                qty = parsedQty;
-
-            decimal rate = 0;
-            if (i < rates.Count && decimal.TryParse(rates[i], out var parsedRate) && parsedRate >= 0)
-                rate = parsedRate;
-
-            var hsn = (i < hsnCodes.Count && !string.IsNullOrWhiteSpace(hsnCodes[i])) ? hsnCodes[i]!.Trim() : "998313";
-
-            decimal gRate = 18m;
-            if (i < itemGsts.Count && decimal.TryParse(itemGsts[i], out var pGst)) gRate = pGst;
-
-            decimal igstR = 0m, cgstR = 0m, sgstR = 0m;
-            if (i < itemIgsts.Count && decimal.TryParse(itemIgsts[i], out var pIgst)) igstR = pIgst;
-            if (i < itemCgsts.Count && decimal.TryParse(itemCgsts[i], out var pCgst)) cgstR = pCgst;
-            if (i < itemSgsts.Count && decimal.TryParse(itemSgsts[i], out var pSgst)) sgstR = pSgst;
-
-            // If component rates were not specifically provided, split based on gRate
-            if (igstR == 0 && cgstR == 0 && sgstR == 0 && gRate > 0)
-            {
-                var isInterState = !string.IsNullOrEmpty(client.StateCode) && !string.IsNullOrEmpty(company.StateCode) && client.StateCode != company.StateCode;
-                if (isInterState)
-                {
-                    igstR = gRate;
+                    clientId = client.Id;
                 }
                 else
                 {
-                    cgstR = Math.Round(gRate / 2m, 2);
-                    sgstR = Math.Round(gRate / 2m, 2);
+                    // Create a fallback client
+                    client = new Client
+                    {
+                        CompanyId = company.Id,
+                        ClientCode = "CUST-001",
+                        ClientName = !string.IsNullOrWhiteSpace(billingAttention) ? billingAttention : "Corporate Client",
+                        BillingAddress = "Corporate Office",
+                        StateCode = "07"
+                    };
+                    _db.Clients.Add(client);
+                    await _db.SaveChangesAsync();
+                    clientId = client.Id;
                 }
             }
 
-            var lineTaxable = Math.Round(qty * rate, 2);
-            var lineCgst = Math.Round(lineTaxable * (cgstR / 100m), 2);
-            var lineSgst = Math.Round(lineTaxable * (sgstR / 100m), 2);
-            var lineIgst = Math.Round(lineTaxable * (igstR / 100m), 2);
-            var lineTotal = lineTaxable + lineCgst + lineSgst + lineIgst;
-
-            calculatedTaxable += lineTaxable;
-            calculatedCgst += lineCgst;
-            calculatedSgst += lineSgst;
-            calculatedIgst += lineIgst;
-
-            invoiceItems.Add(new SalesInvoiceItem
+            if (invoiceAgainst == "Project" && project == null)
             {
-                ItemDescription = desc,
-                HsnSacCode = hsn,
-                Quantity = qty,
-                UnitRate = rate,
-                TaxableValue = lineTaxable,
-                GstRate = gRate,
-                IgstRate = igstR,
-                CgstRate = cgstR,
-                SgstRate = sgstR,
-                CgstAmount = lineCgst,
-                SgstAmount = lineSgst,
-                IgstAmount = lineIgst,
-                LineTotal = lineTotal
-            });
-        }
+                project = await _db.Projects.Include(p => p.Client).FirstOrDefaultAsync();
+                if (project != null)
+                {
+                    projectId = project.Id;
+                    client = project.Client ?? await _db.Clients.FindAsync(project.ClientId) ?? client;
+                    clientId = project.ClientId;
+                }
+            }
 
-        // Fallback for modal or direct single taxableAmount submission
-        if (!invoiceItems.Any())
-        {
-            var fallbackTaxable = taxableAmount ?? 0m;
-            var fallbackGst = gstRate ?? 18m;
-            var fallbackCgst = Math.Round(fallbackTaxable * (fallbackGst / 200m), 2);
-            var fallbackSgst = Math.Round(fallbackTaxable * (fallbackGst / 200m), 2);
-            var fallbackTotal = fallbackTaxable + fallbackCgst + fallbackSgst;
-
-            calculatedTaxable = fallbackTaxable;
-            calculatedCgst = fallbackCgst;
-            calculatedSgst = fallbackSgst;
-            calculatedIgst = 0;
-
-            var fallbackDesc = project != null 
-                ? $"{project.ProjectName} - Execution & Milestone Delivery" 
-                : $"Commercial & Professional Services - {client.ClientName}";
-
-            invoiceItems.Add(new SalesInvoiceItem
+            var effectiveInvoiceDate = invoiceDate ?? DateTime.Today;
+            var trimmedInvNo = invoiceNumber?.Trim();
+            if (string.IsNullOrWhiteSpace(trimmedInvNo))
             {
-                ItemDescription = fallbackDesc,
-                HsnSacCode = "998313",
-                Quantity = 1.00m,
-                UnitRate = fallbackTaxable,
-                TaxableValue = fallbackTaxable,
-                GstRate = fallbackGst,
-                CgstRate = fallbackGst / 2m,
-                SgstRate = fallbackGst / 2m,
-                CgstAmount = fallbackCgst,
-                SgstAmount = fallbackSgst,
-                IgstAmount = 0,
-                LineTotal = fallbackTotal
-            });
-        }
+                trimmedInvNo = await GenerateUniqueInvoiceNumberAsync(effectiveInvoiceDate);
+            }
+            else
+            {
+                if (trimmedInvNo.Length > 50)
+                {
+                    trimmedInvNo = trimmedInvNo.Substring(0, 50).Trim();
+                }
 
-        decimal grossTotal = calculatedTaxable + calculatedCgst + calculatedSgst + calculatedIgst;
-        decimal deduction = deductionAmount ?? 0m;
-        decimal netPayable = Math.Max(0, grossTotal - deduction);
+                bool isDuplicate = await _db.SalesInvoices
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .AnyAsync(i => i.InvoiceNumber == trimmedInvNo);
 
-        if (string.IsNullOrWhiteSpace(invoiceNumber))
-        {
-            var count = await _db.SalesInvoices.CountAsync() + 1;
-            var startYear = DateTime.Today.Month >= 4 ? DateTime.Today.Year : DateTime.Today.Year - 1;
-            var endYear = (startYear + 1) % 100;
-            invoiceNumber = $"INV/{startYear % 100}-{endYear}/{count:D4}";
-        }
+                if (isDuplicate)
+                {
+                    TempData["ErrorMessage"] = $"Invoice Number <strong>{System.Net.WebUtility.HtmlEncode(trimmedInvNo)}</strong> already exists. Please enter a unique Invoice Number and save again.";
+                    return RedirectToAction(nameof(Create));
+                }
+            }
 
-        var inv = new SalesInvoice
-        {
-            CompanyId = company.Id,
-            BranchId = branch.Id,
-            ClientId = client.Id,
-            ProjectId = project?.Id,
-            InvoiceNumber = invoiceNumber,
-            InvoiceDate = invoiceDate ?? DateTime.Today,
-            DueDate = dueDate ?? (invoiceDate ?? DateTime.Today).AddDays(30),
-            WorkOrderNo = workOrderNo,
-            WorkOrderDate = workOrderDate,
-            BillingAttention = billingAttention ?? client.ContactPerson ?? client.ClientName,
-            Remarks = remarks,
-            DeductionRemarks = deductionRemarks,
-            DeductionAmount = deduction,
-            TaxableAmount = calculatedTaxable,
-            CgstAmount = calculatedCgst,
-            SgstAmount = calculatedSgst,
-            IgstAmount = calculatedIgst,
-            TotalInvoiceValue = netPayable,
-            PaidAmount = 0,
-            OutstandingBalance = netPayable,
-            Status = "SENT",
-            PlaceOfSupply = client.StateCode ?? "07"
-        };
+            var taxRates = await _db.TaxRates.AsNoTracking().OrderBy(t => t.Id).ToListAsync();
 
-        _db.SalesInvoices.Add(inv);
-        await _db.SaveChangesAsync();
+            // Parse line items from form collections
+            var descriptions = form["itemDescription[]"].Count > 0 ? form["itemDescription[]"].ToList() : form["itemDescription"].ToList();
+            var hsnCodes = form["itemHsn[]"].Count > 0 ? form["itemHsn[]"].ToList() : form["itemHsn"].ToList();
+            var itemGsts = form["itemGst[]"].Count > 0 ? form["itemGst[]"].ToList() : form["itemGst"].ToList();
+            var itemIgsts = form["itemIgst[]"].Count > 0 ? form["itemIgst[]"].ToList() : form["itemIgst"].ToList();
+            var itemCgsts = form["itemCgst[]"].Count > 0 ? form["itemCgst[]"].ToList() : form["itemCgst"].ToList();
+            var itemSgsts = form["itemSgst[]"].Count > 0 ? form["itemSgst[]"].ToList() : form["itemSgst"].ToList();
+            var qtys = form["itemQty[]"].Count > 0 ? form["itemQty[]"].ToList() : form["itemQty"].ToList();
+            var rates = form["itemRate[]"].Count > 0 ? form["itemRate[]"].ToList() : form["itemRate"].ToList();
 
-        foreach (var item in invoiceItems)
-        {
-            item.InvoiceId = inv.Id;
-            _db.SalesInvoiceItems.Add(item);
-        }
-        await _db.SaveChangesAsync();
+            var invoiceItems = new List<SalesInvoiceItem>();
+            decimal calculatedTaxable = 0;
+            decimal calculatedCgst = 0;
+            decimal calculatedSgst = 0;
+            decimal calculatedIgst = 0;
 
-        var user = await _db.Users.FirstOrDefaultAsync();
-        var fyRecord = await _db.FinancialYears.FirstOrDefaultAsync();
-        if (fyRecord == null)
-        {
-            fyRecord = new FinancialYear
+            int rowCount = descriptions.Count;
+            for (int i = 0; i < rowCount; i++)
+            {
+                var desc = descriptions[i]?.Trim();
+                if (string.IsNullOrWhiteSpace(desc)) continue;
+
+                decimal qty = 1.0m;
+                if (i < qtys.Count && decimal.TryParse(qtys[i], out var parsedQty) && parsedQty > 0)
+                    qty = parsedQty;
+
+                decimal rate = 0;
+                if (i < rates.Count && decimal.TryParse(rates[i], out var parsedRate) && parsedRate >= 0)
+                    rate = parsedRate;
+
+                var hsn = (i < hsnCodes.Count && !string.IsNullOrWhiteSpace(hsnCodes[i])) ? hsnCodes[i]!.Trim() : "998313";
+
+                decimal gRate = 18m;
+                if (i < itemGsts.Count && decimal.TryParse(itemGsts[i], out var pGst)) gRate = pGst;
+
+                decimal igstR = 0m, cgstR = 0m, sgstR = 0m;
+                if (i < itemIgsts.Count && decimal.TryParse(itemIgsts[i], out var pIgst)) igstR = pIgst;
+                if (i < itemCgsts.Count && decimal.TryParse(itemCgsts[i], out var pCgst)) cgstR = pCgst;
+                if (i < itemSgsts.Count && decimal.TryParse(itemSgsts[i], out var pSgst)) sgstR = pSgst;
+
+                // If component rates were not specifically provided, split based on gRate
+                if (igstR == 0 && cgstR == 0 && sgstR == 0 && gRate > 0)
+                {
+                    var isInterState = !string.IsNullOrEmpty(client.StateCode) && !string.IsNullOrEmpty(company.StateCode) && client.StateCode != company.StateCode;
+                    if (isInterState)
+                    {
+                        igstR = gRate;
+                    }
+                    else
+                    {
+                        cgstR = Math.Round(gRate / 2m, 2);
+                        sgstR = Math.Round(gRate / 2m, 2);
+                    }
+                }
+
+                var lineTaxable = Math.Round(qty * rate, 2);
+                var lineCgst = Math.Round(lineTaxable * (cgstR / 100m), 2);
+                var lineSgst = Math.Round(lineTaxable * (sgstR / 100m), 2);
+                var lineIgst = Math.Round(lineTaxable * (igstR / 100m), 2);
+                var lineTotal = lineTaxable + lineCgst + lineSgst + lineIgst;
+
+                calculatedTaxable += lineTaxable;
+                calculatedCgst += lineCgst;
+                calculatedSgst += lineSgst;
+                calculatedIgst += lineIgst;
+
+                invoiceItems.Add(new SalesInvoiceItem
+                {
+                    ItemDescription = desc,
+                    HsnSacCode = hsn,
+                    Quantity = qty,
+                    UnitRate = rate,
+                    TaxableValue = lineTaxable,
+                    GstRate = gRate,
+                    IgstRate = igstR,
+                    CgstRate = cgstR,
+                    SgstRate = sgstR,
+                    TaxRateId = ResolveTaxRateId(gRate, taxRates),
+                    CgstAmount = lineCgst,
+                    SgstAmount = lineSgst,
+                    IgstAmount = lineIgst,
+                    LineTotal = lineTotal
+                });
+            }
+
+            // Fallback for modal or direct single taxableAmount submission
+            if (!invoiceItems.Any())
+            {
+                var fallbackTaxable = taxableAmount ?? 0m;
+                var fallbackGst = gstRate ?? 18m;
+                var fallbackCgst = Math.Round(fallbackTaxable * (fallbackGst / 200m), 2);
+                var fallbackSgst = Math.Round(fallbackTaxable * (fallbackGst / 200m), 2);
+                var fallbackTotal = fallbackTaxable + fallbackCgst + fallbackSgst;
+
+                calculatedTaxable = fallbackTaxable;
+                calculatedCgst = fallbackCgst;
+                calculatedSgst = fallbackSgst;
+                calculatedIgst = 0;
+
+                var fallbackDesc = project != null
+                    ? $"{project.ProjectName} - Execution & Milestone Delivery"
+                    : $"Commercial & Professional Services - {client.ClientName}";
+
+                invoiceItems.Add(new SalesInvoiceItem
+                {
+                    ItemDescription = fallbackDesc,
+                    HsnSacCode = "998313",
+                    Quantity = 1.00m,
+                    UnitRate = fallbackTaxable,
+                    TaxableValue = fallbackTaxable,
+                    GstRate = fallbackGst,
+                    CgstRate = fallbackGst / 2m,
+                    SgstRate = fallbackGst / 2m,
+                    TaxRateId = ResolveTaxRateId(fallbackGst, taxRates),
+                    CgstAmount = fallbackCgst,
+                    SgstAmount = fallbackSgst,
+                    IgstAmount = 0,
+                    LineTotal = fallbackTotal
+                });
+            }
+
+            decimal grossTotal = calculatedTaxable + calculatedCgst + calculatedSgst + calculatedIgst;
+            decimal deduction = deductionAmount ?? 0m;
+            decimal netPayable = Math.Max(0, grossTotal - deduction);
+
+            var inv = new SalesInvoice
             {
                 CompanyId = company.Id,
-                FyCode = $"FY-{DateTime.Today.Year}-{(DateTime.Today.Year + 1) % 100}",
-                StartDate = new DateTime(DateTime.Today.Year, 4, 1),
-                EndDate = new DateTime(DateTime.Today.Year + 1, 3, 31),
-                IsClosed = false
+                BranchId = branch.Id,
+                ClientId = client.Id,
+                ProjectId = project?.Id,
+                InvoiceNumber = trimmedInvNo,
+                InvoiceDate = effectiveInvoiceDate,
+                DueDate = dueDate ?? effectiveInvoiceDate.AddDays(30),
+                WorkOrderNo = workOrderNo?.Trim(),
+                WorkOrderDate = workOrderDate,
+                BillingAttention = billingAttention ?? client.ContactPerson ?? client.ClientName,
+                Remarks = remarks,
+                DeductionRemarks = deductionRemarks,
+                DeductionAmount = deduction,
+                TaxableAmount = calculatedTaxable,
+                CgstAmount = calculatedCgst,
+                SgstAmount = calculatedSgst,
+                IgstAmount = calculatedIgst,
+                TotalInvoiceValue = netPayable,
+                PaidAmount = 0,
+                OutstandingBalance = netPayable,
+                Status = "SENT",
+                PlaceOfSupply = SanitizePlaceOfSupply(client.StateCode)
             };
-            _db.FinancialYears.Add(fyRecord);
+
+            // Attach line items to the invoice so header + items save atomically in one transaction (prevents orphaned headers on failure)
+            foreach (var item in invoiceItems)
+            {
+                inv.Items.Add(item);
+            }
+
+            _db.SalesInvoices.Add(inv);
             await _db.SaveChangesAsync();
+
+            // Post auto-journal & GST ledger entry safely
+            try
+            {
+                var currentUser = await _companyContext.GetCurrentUserAsync();
+                var creatorId = currentUser?.Id
+                                ?? (await _db.Users.AsNoTracking().Select(u => (long?)u.Id).FirstOrDefaultAsync())
+                                ?? (await _db.Users.IgnoreQueryFilters().AsNoTracking().Select(u => (long?)u.Id).FirstOrDefaultAsync());
+
+                var fyRecord = await _db.FinancialYears.FirstOrDefaultAsync(f => f.CompanyId == company.Id && !f.IsClosed)
+                               ?? await _db.FinancialYears.FirstOrDefaultAsync(f => f.CompanyId == company.Id)
+                               ?? await _db.FinancialYears.FirstOrDefaultAsync();
+                if (fyRecord == null)
+                {
+                    var fyStartYear = effectiveInvoiceDate.Month >= 4 ? effectiveInvoiceDate.Year : effectiveInvoiceDate.Year - 1;
+                    fyRecord = new FinancialYear
+                    {
+                        CompanyId = company.Id,
+                        FyCode = $"FY-{fyStartYear}-{(fyStartYear + 1) % 100:D2}",
+                        StartDate = new DateTime(fyStartYear, 4, 1),
+                        EndDate = new DateTime(fyStartYear + 1, 3, 31),
+                        IsClosed = false
+                    };
+                    _db.FinancialYears.Add(fyRecord);
+                    await _db.SaveChangesAsync();
+                }
+
+                if (creatorId.HasValue)
+                {
+                    var voucherNo = $"JV-SALES-{inv.Id}-{DateTime.UtcNow:yyyyMMddHHmmssfff}";
+                    if (voucherNo.Length > 50) voucherNo = voucherNo.Substring(0, 50);
+
+                    var jv = new JournalEntry
+                    {
+                        CompanyId = company.Id,
+                        BranchId = branch.Id,
+                        FyId = fyRecord.Id,
+                        VoucherNo = voucherNo,
+                        VoucherDate = inv.InvoiceDate,
+                        VoucherType = "SALES",
+                        SourceEntityType = "SalesInvoice",
+                        SourceEntityId = inv.Id,
+                        ProjectId = project?.Id,
+                        Narration = $"Tax Invoice {inv.InvoiceNumber} auto-posted to General Ledger",
+                        TotalDebit = netPayable,
+                        TotalCredit = netPayable,
+                        IsBalanced = true,
+                        CreatedBy = creatorId.Value
+                    };
+                    _db.JournalEntries.Add(jv);
+                    await _db.SaveChangesAsync();
+
+                    inv.JournalEntryId = jv.Id;
+
+                    var gst = new GstTransaction
+                    {
+                        CompanyId = company.Id,
+                        VoucherId = jv.Id,
+                        TransactionType = "OUTPUT",
+                        PartyGstin = client.Gstin,
+                        HsnSacCode = invoiceItems.FirstOrDefault()?.HsnSacCode,
+                        TaxableValue = calculatedTaxable,
+                        TaxRatePercentage = invoiceItems.Any() ? invoiceItems.First().GstRate : 18m,
+                        CgstAmount = calculatedCgst,
+                        SgstAmount = calculatedSgst,
+                        IgstAmount = calculatedIgst,
+                        ReturnPeriod = inv.InvoiceDate.ToString("MM-yyyy"),
+                        PlaceOfSupply = inv.PlaceOfSupply
+                    };
+                    _db.GstTransactions.Add(gst);
+                    await _db.SaveChangesAsync();
+                }
+            }
+            catch (Exception glEx)
+            {
+                Console.WriteLine($"[SalesController] Non-blocking GL/GST posting warning for invoice {inv.InvoiceNumber}: {glEx.GetBaseException().Message}");
+            }
+
+            TempData["SuccessMessage"] = $"Tax Invoice <strong>{inv.InvoiceNumber}</strong> created successfully for &#8377; {netPayable:N2}!";
+            return RedirectToAction(nameof(Index));
         }
-
-        var jv = new JournalEntry
+        catch (Exception ex)
         {
-            CompanyId = company.Id,
-            BranchId = branch.Id,
-            FyId = fyRecord.Id,
-            VoucherNo = $"JV-SALES-{DateTime.Now:yyyyMMdd-HHmmss}",
-            VoucherDate = inv.InvoiceDate,
-            VoucherType = "SALES",
-            SourceEntityType = "SalesInvoice",
-            SourceEntityId = inv.Id,
-            ProjectId = project?.Id,
-            Narration = $"Tax Invoice {inv.InvoiceNumber} auto-posted to General Ledger",
-            TotalDebit = netPayable,
-            TotalCredit = netPayable,
-            IsBalanced = true,
-            CreatedBy = user?.Id ?? 1,
-            Creator = user!
-        };
-        _db.JournalEntries.Add(jv);
-        await _db.SaveChangesAsync();
-
-        var gst = new GstTransaction
-        {
-            CompanyId = company.Id,
-            VoucherId = jv.Id,
-            TransactionType = "OUTPUT",
-            TaxableValue = calculatedTaxable,
-            TaxRatePercentage = invoiceItems.Any() ? invoiceItems.First().GstRate : 18m,
-            CgstAmount = calculatedCgst,
-            SgstAmount = calculatedSgst,
-            IgstAmount = calculatedIgst,
-            ReturnPeriod = DateTime.Today.ToString("MM-yyyy"),
-            PlaceOfSupply = inv.PlaceOfSupply
-        };
-        _db.GstTransactions.Add(gst);
-        await _db.SaveChangesAsync();
-
-        TempData["SuccessMessage"] = $"Tax Invoice <strong>{inv.InvoiceNumber}</strong> created successfully for &#8377; {netPayable:N2}!";
-        return RedirectToAction(nameof(Index));
+            var rootMsg = ex.GetBaseException().Message;
+            Console.WriteLine($"[SalesController] Error creating invoice: {rootMsg}");
+            TempData["ErrorMessage"] = $"Unable to save invoice: {System.Net.WebUtility.HtmlEncode(rootMsg)}";
+            return RedirectToAction(nameof(Create));
+        }
     }
 
     [HttpGet]
@@ -5268,6 +5398,8 @@ public class SalesController : Controller
                 client = await _db.Clients.FirstOrDefaultAsync();
             }
 
+            var taxRates = await _db.TaxRates.AsNoTracking().OrderBy(t => t.Id).ToListAsync();
+
             // Parse line items from form collections
             var descriptions = form["itemDescription[]"].Count > 0 ? form["itemDescription[]"].ToList() : form["itemDescription"].ToList();
             var hsnCodes = form["itemHsn[]"].Count > 0 ? form["itemHsn[]"].ToList() : form["itemHsn"].ToList();
@@ -5294,7 +5426,7 @@ public class SalesController : Controller
                 var desc = descriptions[i]?.Trim();
                 if (string.IsNullOrWhiteSpace(desc)) continue;
 
-                var hsn = (i < hsnCodes.Count && !string.IsNullOrWhiteSpace(hsnCodes[i])) ? hsnCodes[i].Trim() : "998313";
+                var hsn = (i < hsnCodes.Count && !string.IsNullOrWhiteSpace(hsnCodes[i])) ? hsnCodes[i]!.Trim() : "998313";
                 decimal.TryParse(i < itemQtys.Count ? itemQtys[i] : "1", out decimal qty);
                 if (qty <= 0) qty = 1;
 
@@ -5347,6 +5479,7 @@ public class SalesController : Controller
                     IgstRate = igstR,
                     CgstRate = cgstR,
                     SgstRate = sgstR,
+                    TaxRateId = ResolveTaxRateId(gRate, taxRates),
                     CgstAmount = lineCgst,
                     SgstAmount = lineSgst,
                     IgstAmount = lineIgst,
@@ -5367,8 +5500,8 @@ public class SalesController : Controller
                 calculatedSgst = fallbackSgst;
                 calculatedIgst = 0;
 
-                var fallbackDesc = project != null 
-                    ? $"{project.ProjectName} - Execution & Milestone Delivery" 
+                var fallbackDesc = project != null
+                    ? $"{project.ProjectName} - Execution & Milestone Delivery"
                     : $"Commercial & Professional Services - {(client != null ? client.ClientName : "Client")}";
 
                 invoiceItems.Add(new SalesInvoiceItem
@@ -5382,6 +5515,7 @@ public class SalesController : Controller
                     GstRate = fallbackGst,
                     CgstRate = fallbackGst / 2m,
                     SgstRate = fallbackGst / 2m,
+                    TaxRateId = ResolveTaxRateId(fallbackGst, taxRates),
                     CgstAmount = fallbackCgst,
                     SgstAmount = fallbackSgst,
                     IgstAmount = 0,
@@ -5395,7 +5529,22 @@ public class SalesController : Controller
 
             if (!string.IsNullOrWhiteSpace(invoiceNumber))
             {
-                inv.InvoiceNumber = invoiceNumber.Trim();
+                var trimmedEditInvNo = invoiceNumber.Trim();
+                if (trimmedEditInvNo.Length > 50) trimmedEditInvNo = trimmedEditInvNo.Substring(0, 50).Trim();
+
+                if (!string.Equals(trimmedEditInvNo, inv.InvoiceNumber, StringComparison.OrdinalIgnoreCase))
+                {
+                    bool dup = await _db.SalesInvoices
+                        .IgnoreQueryFilters()
+                        .AsNoTracking()
+                        .AnyAsync(i => i.Id != inv.Id && i.InvoiceNumber == trimmedEditInvNo);
+                    if (dup)
+                    {
+                        TempData["ErrorMessage"] = $"Invoice Number <strong>{System.Net.WebUtility.HtmlEncode(trimmedEditInvNo)}</strong> already exists. Please choose a unique Invoice Number.";
+                        return RedirectToAction(nameof(Edit), new { id = inv.Id });
+                    }
+                }
+                inv.InvoiceNumber = trimmedEditInvNo;
             }
 
             inv.ClientId = client != null ? client.Id : inv.ClientId;
@@ -5426,7 +5575,7 @@ public class SalesController : Controller
             {
                 inv.Status = "SENT";
             }
-            inv.PlaceOfSupply = client?.StateCode ?? inv.PlaceOfSupply;
+            inv.PlaceOfSupply = SanitizePlaceOfSupply(client?.StateCode ?? inv.PlaceOfSupply);
 
             // Replace line items safely
             try
@@ -5481,9 +5630,10 @@ public class SalesController : Controller
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[SalesController] Error updating invoice {id}: {ex.Message}");
-            TempData["ErrorMessage"] = $"Failed to update invoice: {ex.Message}";
-            return RedirectToAction(nameof(Index));
+            var rootMsg = ex.GetBaseException().Message;
+            Console.WriteLine($"[SalesController] Error updating invoice {id}: {rootMsg}");
+            TempData["ErrorMessage"] = $"Failed to update invoice: {System.Net.WebUtility.HtmlEncode(rootMsg)}";
+            return RedirectToAction(nameof(Edit), new { id });
         }
     }
 
