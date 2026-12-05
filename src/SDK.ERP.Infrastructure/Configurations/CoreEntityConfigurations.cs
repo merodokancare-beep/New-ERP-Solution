@@ -302,7 +302,7 @@ public class SalesInvoiceConfiguration : IEntityTypeConfiguration<SalesInvoice>
 
         builder.HasKey(e => e.Id);
 
-        builder.HasIndex(e => e.InvoiceNumber).IsUnique();
+        builder.HasIndex(e => new { e.CompanyId, e.InvoiceNumber }).IsUnique();
 
         builder.HasIndex(e => new { e.ClientId, e.Status, e.InvoiceDate });
 

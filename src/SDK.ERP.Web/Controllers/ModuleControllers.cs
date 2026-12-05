@@ -3604,6 +3604,14 @@ public class SalesController : Controller
                   ALTER TABLE [sales].[sales_invoices] ALTER COLUMN [PlaceOfSupply] NVARCHAR(50) NOT NULL;
               END",
 
+            @"IF OBJECT_ID('[sales].[sales_invoices]') IS NOT NULL
+              BEGIN
+                  IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'IX_sales_invoices_InvoiceNumber')
+                      DROP INDEX [IX_sales_invoices_InvoiceNumber] ON [sales].[sales_invoices];
+                  IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'IX_sales_invoices_CompanyId_InvoiceNumber')
+                      CREATE UNIQUE INDEX [IX_sales_invoices_CompanyId_InvoiceNumber] ON [sales].[sales_invoices] ([CompanyId], [InvoiceNumber]);
+              END",
+
             @"IF OBJECT_ID('[SalesInvoices]') IS NOT NULL OR OBJECT_ID('[dbo].[SalesInvoices]') IS NOT NULL
               BEGIN
                   IF EXISTS (SELECT 1 FROM sys.columns WHERE (object_id = OBJECT_ID('[SalesInvoices]') OR object_id = OBJECT_ID('[dbo].[SalesInvoices]')) AND name = 'ProjectId' AND is_nullable = 0)
@@ -3703,15 +3711,19 @@ public class SalesController : Controller
         await EnsureCustomerReceiptColumnsAsync();
     }
 
-    private async Task<string> GenerateUniqueInvoiceNumberAsync(DateTime invDate)
+    private async Task<string> GenerateUniqueInvoiceNumberAsync(long companyId, DateTime invDate)
     {
         var startYear = invDate.Month >= 4 ? invDate.Year : invDate.Year - 1;
         var endYear = (startYear + 1) % 100;
-        var existingNumbers = new HashSet<string>(
-            await _db.SalesInvoices.IgnoreQueryFilters().AsNoTracking().Select(i => i.InvoiceNumber).ToListAsync(),
-            StringComparer.OrdinalIgnoreCase);
+        var query = _db.SalesInvoices.AsNoTracking();
+        if (companyId > 0)
+        {
+            query = query.Where(i => i.CompanyId == companyId);
+        }
+        var existingList = await query.Select(i => i.InvoiceNumber).ToListAsync();
+        var existingNumbers = new HashSet<string>(existingList, StringComparer.OrdinalIgnoreCase);
 
-        var seq = await _db.SalesInvoices.CountAsync() + 1;
+        var seq = existingList.Count + 1;
         string candidate;
         do
         {
@@ -4832,7 +4844,7 @@ public class SalesController : Controller
         var endYear = (startYear + 1) % 100;
         ViewBag.FinancialYearCode = fy != null ? fy.FyCode : $"FY {startYear}-{endYear}";
 
-        ViewBag.AutoInvoiceNumber = await GenerateUniqueInvoiceNumberAsync(today);
+        ViewBag.AutoInvoiceNumber = await GenerateUniqueInvoiceNumberAsync(company?.Id ?? 0, today);
 
         List<Project> projects;
         try
@@ -4969,7 +4981,7 @@ public class SalesController : Controller
             var trimmedInvNo = invoiceNumber?.Trim();
             if (string.IsNullOrWhiteSpace(trimmedInvNo))
             {
-                trimmedInvNo = await GenerateUniqueInvoiceNumberAsync(effectiveInvoiceDate);
+                trimmedInvNo = await GenerateUniqueInvoiceNumberAsync(company.Id, effectiveInvoiceDate);
             }
             else
             {
@@ -4978,14 +4990,15 @@ public class SalesController : Controller
                     trimmedInvNo = trimmedInvNo.Substring(0, 50).Trim();
                 }
 
-                bool isDuplicate = await _db.SalesInvoices
-                    .IgnoreQueryFilters()
+                var existingDup = await _db.SalesInvoices
                     .AsNoTracking()
-                    .AnyAsync(i => i.InvoiceNumber == trimmedInvNo);
+                    .Where(i => i.CompanyId == company.Id && i.InvoiceNumber == trimmedInvNo)
+                    .Select(i => new { i.Id, i.Status, i.InvoiceDate })
+                    .FirstOrDefaultAsync();
 
-                if (isDuplicate)
+                if (existingDup != null)
                 {
-                    TempData["ErrorMessage"] = $"Invoice Number <strong>{System.Net.WebUtility.HtmlEncode(trimmedInvNo)}</strong> already exists. Please enter a unique Invoice Number and save again.";
+                    TempData["ErrorMessage"] = $"Invoice Number <strong>{System.Net.WebUtility.HtmlEncode(trimmedInvNo)}</strong> already exists in this company (Date: {existingDup.InvoiceDate:dd-MM-yyyy}, Status: {existingDup.Status}). Please enter a unique Invoice Number or edit the existing invoice.";
                     return RedirectToAction(nameof(Create));
                 }
             }
@@ -5535,12 +5548,11 @@ public class SalesController : Controller
                 if (!string.Equals(trimmedEditInvNo, inv.InvoiceNumber, StringComparison.OrdinalIgnoreCase))
                 {
                     bool dup = await _db.SalesInvoices
-                        .IgnoreQueryFilters()
                         .AsNoTracking()
-                        .AnyAsync(i => i.Id != inv.Id && i.InvoiceNumber == trimmedEditInvNo);
+                        .AnyAsync(i => i.CompanyId == inv.CompanyId && i.Id != inv.Id && i.InvoiceNumber == trimmedEditInvNo);
                     if (dup)
                     {
-                        TempData["ErrorMessage"] = $"Invoice Number <strong>{System.Net.WebUtility.HtmlEncode(trimmedEditInvNo)}</strong> already exists. Please choose a unique Invoice Number.";
+                        TempData["ErrorMessage"] = $"Invoice Number <strong>{System.Net.WebUtility.HtmlEncode(trimmedEditInvNo)}</strong> already exists in this company. Please choose a unique Invoice Number.";
                         return RedirectToAction(nameof(Edit), new { id = inv.Id });
                     }
                 }

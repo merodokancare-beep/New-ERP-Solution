@@ -166,6 +166,15 @@ using (var scope = app.Services.CreateScope())
             BEGIN
                 ALTER TABLE [sales].[sales_invoices] ALTER COLUMN [PlaceOfSupply] NVARCHAR(50) NOT NULL;
             END");
+        // Scope InvoiceNumber uniqueness per CompanyId so multiple companies can each have INV/26-27/0001, 0002, etc.
+        await RunPatchAsync(@"
+            IF OBJECT_ID('[sales].[sales_invoices]') IS NOT NULL
+            BEGIN
+                IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'IX_sales_invoices_InvoiceNumber')
+                    DROP INDEX [IX_sales_invoices_InvoiceNumber] ON [sales].[sales_invoices];
+                IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('[sales].[sales_invoices]') AND name = 'IX_sales_invoices_CompanyId_InvoiceNumber')
+                    CREATE UNIQUE INDEX [IX_sales_invoices_CompanyId_InvoiceNumber] ON [sales].[sales_invoices] ([CompanyId], [InvoiceNumber]);
+            END");
         await RunPatchAsync(@"
             IF OBJECT_ID('[SalesInvoiceItems]') IS NOT NULL
             BEGIN
